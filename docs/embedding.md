@@ -303,6 +303,10 @@ The chatrunner desk separately restores its plans and retries stopped steps
 as new jobs. Plans persist their policy before dispatch, and retries intersect
 that original boundary with the current hook policy, so loosening settings
 cannot widen restored work. A policy change applies to newly admitted work.
+If a process exits after creating a child but before its first turn reaches
+the journal, that unadmitted child refuses direct re-entry; start a new
+subtask. Nanite cannot reconstruct its original boundary from a parent's
+later policy.
 
 ## Choosing the built-in tools
 

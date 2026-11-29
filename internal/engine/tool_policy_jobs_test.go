@@ -3,11 +3,14 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hollis-labs/libs/llm/core/llmtypes"
 	"github.com/hollis-labs/nanite/internal/provider/fake"
+	"github.com/hollis-labs/nanite/internal/store"
 	"github.com/hollis-labs/nanite/internal/subagent"
 	"github.com/hollis-labs/nanite/internal/toolpolicy"
 	"github.com/hollis-labs/nanite/internal/tools"
@@ -78,7 +81,11 @@ func TestToolPolicyDispatchAndBackgroundKeepSpawnBoundary(t *testing.T) {
 				t.Fatal(childErr)
 			}
 			dispatchWait(t, childRun)
-			inherited, err := e.inheritedPolicy(t.Context(), child.ID)
+			raw, v, err = db.LastToolPolicy(t.Context(), child.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			inherited, err := toolpolicy.Decode(raw, v)
 			if err != nil || inherited.Allows("forbidden") {
 				t.Fatal("owner change widened existing child")
 			}
@@ -92,4 +99,61 @@ func TestToolPolicyDispatchRefusesRestrictedSubtasks(t *testing.T) {
 	if r, err := e.Dispatch(t.Context(), id, []subagent.Request{researchStart("work")}); err == nil || r != nil || !strings.Contains(err.Error(), "not available") {
 		t.Fatalf("dispatch bypass: %v", err)
 	}
+}
+
+func TestToolPolicyUnadmittedChildRefusesAfterParentLoosens(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plain-context", true: "unrestricted-context"}[explicit], func(t *testing.T) {
+			e, db, id := setupEngine(t, fake.New(fake.Text("restricted"), fake.Text("loosened")), "")
+			sendProfile(t, e, id, Input{Text: "root", Tools: &toolpolicy.Policy{ID: "original", Restricted: true}})
+			now := time.Now().UTC()
+			child := store.Conversation{ID: store.NewID(now), ParentID: id, Role: "research", Status: "active", CreatedAt: now, UpdatedAt: now}
+			if err := db.CreateConversation(t.Context(), child); err != nil {
+				t.Fatal(err)
+			}
+			// Simulate a crash after child creation, before its first journal,
+			// followed by the owner loosening the parent's policy.
+			sendProfile(t, e, id, Input{Text: "loosen"})
+			ctx := t.Context()
+			if explicit {
+				var err error
+				ctx, err = e.TurnContext(ctx, Input{Tools: &toolpolicy.Policy{}})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			run, err := e.Send(ctx, child.ID, Input{Text: "reopen", Tools: &toolpolicy.Policy{}})
+			if run != nil {
+				run.Cancel()
+				_, _ = run.Wait()
+			}
+			if !errors.Is(err, toolpolicy.ErrUnreadable) || run != nil {
+				t.Fatalf("unadmitted child was reopened: %v", err)
+			}
+		})
+	}
+}
+
+func TestToolPolicyLegacyChildRemainsUsable(t *testing.T) {
+	e, db, id := setupEngine(t, fake.New(fake.Text("continued")), "")
+	now := time.Now().UTC()
+	child := store.Conversation{ID: store.NewID(now), ParentID: id, Role: "research", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := db.CreateConversation(t.Context(), child); err != nil {
+		t.Fatal(err)
+	}
+	legacy := store.Turn{ID: store.NewID(now), UserMessageID: store.NewID(now), Status: "completed"}
+	j, err := db.OpenJournal(t.Context(), child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{j.StartTurn(legacy, now), j.AppendMessage(store.Message{ID: legacy.UserMessageID, TurnID: legacy.ID, Role: "user", CreatedAt: now, Blocks: []llmtypes.ContentBlock{{Type: "text", Text: "legacy work"}}}, nil), j.FinishTurn(legacy, now), j.Close()} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run, err := e.Send(t.Context(), child.ID, Input{Text: "continue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatchWait(t, run)
 }

@@ -8,6 +8,14 @@ import (
 
 type toolPolicyKey struct{}
 
+// childAdmission is only issued by the engine while starting a freshly created
+// child. A caller's ordinary TurnContext cannot replace a missing spawn record.
+type childAdmissionKey struct{}
+type childAdmission struct {
+	id     string
+	policy toolpolicy.Policy
+}
+
 func policyFrom(ctx context.Context) toolpolicy.Policy {
 	p, _ := ctx.Value(toolPolicyKey{}).(*toolpolicy.Policy)
 	if p == nil {
@@ -32,25 +40,6 @@ func prepareToolPolicy(ctx context.Context, in *Input) (context.Context, error) 
 	}
 	in.Tools = &p
 	return context.WithValue(ctx, toolPolicyKey{}, &p), nil
-}
-
-// inheritedPolicy follows persisted ancestors for a child without a live context.
-func (e *Engine) inheritedPolicy(ctx context.Context, id string) (toolpolicy.Policy, error) {
-	for id != "" {
-		raw, version, err := e.cfg.Store.LastToolPolicy(ctx, id)
-		if err != nil {
-			return toolpolicy.Policy{}, err
-		}
-		if version != 0 || len(raw) > 0 {
-			return toolpolicy.Decode(raw, version)
-		}
-		info, err := e.cfg.Store.Conversation(ctx, id)
-		if err != nil {
-			return toolpolicy.Policy{}, err
-		}
-		id = info.ParentID
-	}
-	return toolpolicy.Policy{}, nil
 }
 
 // ToolPolicyFromContext returns a detached admitted policy for host persistence.

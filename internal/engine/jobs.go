@@ -181,6 +181,7 @@ func (x *execution) subtask(ctx context.Context, request subagent.Request) (_ to
 		e.mu.Unlock()
 	}
 	start := func(runCtx context.Context) (*Run, error) {
+		runCtx = context.WithValue(runCtx, childAdmissionKey{}, childAdmission{id: child.ID, policy: x.spawnPolicy.Copy()})
 		return e.Send(runCtx, child.ID, Input{Text: message, Tools: &x.spawnPolicy})
 	}
 	sub := followed{ID: child.ID, ParentID: x.info.ID, Variant: variant.Name, Depth: x.depth + 1, Background: request.Background}

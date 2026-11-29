@@ -8,6 +8,8 @@ import (
 )
 
 type InterruptedTurn struct {
+	ToolPolicy        []byte
+	ToolPolicyVersion int
 	ID, UserMessageID string
 	AgentDir          string
 	Headers           map[string]string
@@ -35,8 +37,8 @@ func (s *Store) RunningTurns(ctx context.Context) ([]RunningTurn, error) {
 func (s *Store) Interrupted(ctx context.Context, conversation string) (*InterruptedTurn, error) {
 	var turn InterruptedTurn
 	var headers string
-	err := s.db.Reader().QueryRowContext(ctx, `SELECT id,user_message_id,agent_dir,headers_json FROM turns
-  WHERE conversation_id=? AND status='interrupted' ORDER BY seq DESC LIMIT 1`, conversation).Scan(&turn.ID, &turn.UserMessageID, &turn.AgentDir, &headers)
+	err := s.db.Reader().QueryRowContext(ctx, `SELECT id,user_message_id,agent_dir,headers_json,tool_policy,tool_policy_version FROM turns
+  WHERE conversation_id=? AND status='interrupted' ORDER BY seq DESC LIMIT 1`, conversation).Scan(&turn.ID, &turn.UserMessageID, &turn.AgentDir, &headers, &turn.ToolPolicy, &turn.ToolPolicyVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -65,4 +67,15 @@ func (s *Store) RunningJobs(ctx context.Context) ([]Job, error) {
 		out = append(out, job)
 	}
 	return out, rows.Err()
+}
+
+// LastToolPolicy reads the last admitted turn, including an explicitly unrestricted one.
+func (s *Store) LastToolPolicy(ctx context.Context, conversation string) ([]byte, int, error) {
+	var raw []byte
+	var version int
+	err := s.db.Reader().QueryRowContext(ctx, "SELECT tool_policy,tool_policy_version FROM turns WHERE conversation_id=? ORDER BY seq DESC LIMIT 1", conversation).Scan(&raw, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, nil
+	}
+	return raw, version, err
 }

@@ -38,6 +38,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/slots"
 	"github.com/hollis-labs/nanite/internal/store"
 	"github.com/hollis-labs/nanite/internal/subagent"
+	"github.com/hollis-labs/nanite/internal/toolpolicy"
 	"github.com/hollis-labs/nanite/internal/tools"
 	transcriptlog "github.com/hollis-labs/nanite/internal/transcript"
 )
@@ -311,6 +312,8 @@ func newGuard(logger *slog.Logger, scrub *redact.Redactor, host panics.Reporter)
 }
 
 type Input struct {
+	// Tools is snapshotted at admission; descendants may only narrow it.
+	Tools *toolpolicy.Policy
 	// AgentDir is a composed profile directory for this turn and its descendants.
 	AgentDir string
 	// Headers are non-credential request headers for MCP HTTP and model gateways.
@@ -474,7 +477,8 @@ func (e *Engine) Record(ctx context.Context, id, userText, answer string) error 
 	if e.busyLocked(id) {
 		return ErrBusy
 	}
-	if _, err := e.cfg.Store.Conversation(ctx, id); err != nil {
+	info, err := e.cfg.Store.Conversation(ctx, id)
+	if err != nil {
 		return err
 	}
 	interrupted, err := e.cfg.Store.Interrupted(ctx, id)
@@ -488,12 +492,30 @@ func (e *Engine) Record(ctx context.Context, id, userText, answer string) error 
 	if err != nil {
 		return err
 	}
+	savedPolicy := policyFrom(ctx)
+	if ctx.Value(toolPolicyKey{}) == nil {
+		raw, version, readErr := e.cfg.Store.LastToolPolicy(ctx, id)
+		if readErr != nil {
+			return readErr
+		}
+		savedPolicy, err = toolpolicy.Decode(raw, version)
+		if err != nil {
+			return err
+		}
+	}
+	if info.ParentID != "" {
+		inherited, inheritErr := e.childToolPolicy(ctx, id)
+		if inheritErr != nil {
+			return inheritErr
+		}
+		savedPolicy = toolpolicy.Intersect(inherited, savedPolicy)
+	}
 	journal, err := e.cfg.Store.OpenJournal(ctx, id)
 	if err != nil {
 		return err
 	}
 	now := time.Now().UTC()
-	turn := store.Turn{ID: store.NewID(now), UserMessageID: store.NewID(now)}
+	turn := store.Turn{ID: store.NewID(now), UserMessageID: store.NewID(now), ToolPolicy: toolpolicy.Encode(savedPolicy), ToolPolicyVersion: 1}
 	var parent *string
 	if n := len(history); n > 0 {
 		parent = &history[n-1].ID
@@ -504,7 +526,7 @@ func (e *Engine) Record(ctx context.Context, id, userText, answer string) error 
 	reply := store.Message{ID: store.NewID(now), TurnID: turn.ID, Role: "assistant", Blocks: text(answer), CreatedAt: now}
 	err = journal.StartTurn(turn, now)
 	if err == nil {
-		err = journal.AppendMessage(store.Message{ID: turn.UserMessageID, TurnID: turn.ID, Role: "user", Blocks: text(userText), CreatedAt: now}, parent)
+		err = journal.AppendTurnMessage(store.Message{ID: turn.UserMessageID, TurnID: turn.ID, Role: "user", Blocks: text(userText), CreatedAt: now}, parent, turn)
 	}
 	if err == nil {
 		err = journal.AppendMessage(reply, &turn.UserMessageID)
@@ -564,10 +586,33 @@ func (e *Engine) startRun(ctx context.Context, id string, input Input, resume bo
 	}
 	if interrupted != nil {
 		input.AgentDir, input.Headers = interrupted.AgentDir, interrupted.Headers
+		restored, restoreErr := toolpolicy.Decode(interrupted.ToolPolicy, interrupted.ToolPolicyVersion)
+		if restoreErr != nil {
+			return nil, restoreErr
+		}
+		input.Tools = &restored
+		ctx = context.WithValue(ctx, toolPolicyKey{}, (*toolpolicy.Policy)(nil))
 		// Persisted empty selections mean the Open profile and no turn headers,
 		// even when the caller tries to resume from another profile's context.
 		ctx = context.WithValue(ctx, profileKey{}, (*turnProfile)(nil))
 		ctx = station.WithHeaders(ctx, nil)
+	}
+	// A child reached directly still inherits its durable boundary, even
+	// if the caller supplies a fresh unrestricted context or explicit policy.
+	if interrupted == nil && info.ParentID != "" {
+		inherited, inheritErr := e.childToolPolicy(ctx, info.ID)
+		if inheritErr != nil {
+			return nil, inheritErr
+		}
+		bound := Input{Tools: &inherited}
+		ctx, err = prepareToolPolicy(ctx, &bound)
+		if err != nil {
+			return nil, err
+		}
+	}
+	ctx, err = prepareToolPolicy(ctx, &input)
+	if err != nil {
+		return nil, err
 	}
 	ctx, err = e.prepareProfile(ctx, &input)
 	if err != nil {

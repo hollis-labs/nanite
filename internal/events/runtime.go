@@ -76,6 +76,8 @@ func (r *Runtime) Observe(ctx context.Context, conversation, turn string, event 
 		emit(runtimeevents.KindAgentDelta, map[string]any{"text": e.Text})
 	case Thinking:
 		emit(runtimeevents.KindAgentDelta, map[string]any{"text": e.Text, "phase": "thinking"})
+	case ToolDenied:
+		emit(runtimeevents.KindAgentPermissionDenied, map[string]any{"call_id": e.CallID, "name": e.Name, "policy_id": e.PolicyID, "revision": e.Revision, "enforcement": e.Enforcement})
 	case ToolCallStarted:
 		emit(runtimeevents.KindAgentToolUse, map[string]any{"call_id": e.CallID, "name": e.Name, "input": e.Input})
 	case ToolCallFinished:

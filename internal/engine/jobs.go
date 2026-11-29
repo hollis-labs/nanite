@@ -19,6 +19,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/selftools"
 	"github.com/hollis-labs/nanite/internal/store"
 	"github.com/hollis-labs/nanite/internal/subagent"
+	"github.com/hollis-labs/nanite/internal/toolpolicy"
 	"github.com/hollis-labs/nanite/internal/tools"
 )
 
@@ -179,13 +180,17 @@ func (x *execution) subtask(ctx context.Context, request subagent.Request) (_ to
 		delete(e.dispatched, child.ID)
 		e.mu.Unlock()
 	}
-	start := func(runCtx context.Context) (*Run, error) { return e.Send(runCtx, child.ID, Input{Text: message}) }
+	start := func(runCtx context.Context) (*Run, error) {
+		runCtx = context.WithValue(runCtx, childAdmissionKey{}, childAdmission{id: child.ID, policy: x.spawnPolicy.Copy()})
+		return e.Send(runCtx, child.ID, Input{Text: message, Tools: &x.spawnPolicy})
+	}
 	sub := followed{ID: child.ID, ParentID: x.info.ID, Variant: variant.Name, Depth: x.depth + 1, Background: request.Background}
 	if request.Background {
 		spec, _ := json.Marshal(struct {
 			ChildID, Variant, Goal string
+			ToolPolicy             json.RawMessage
 			ReturnSpec, Context    json.RawMessage `json:",omitempty"`
-		}{child.ID, variant.Name, request.Goal, request.ReturnSpec, request.Context})
+		}{child.ID, variant.Name, request.Goal, toolpolicy.Encode(x.spawnPolicy), request.ReturnSpec, request.Context})
 		if x.source == SourceNotice {
 			// What this subtask causes must not start another notice turn.
 			e.markNoticeWork(child.ID)

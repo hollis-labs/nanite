@@ -83,9 +83,14 @@ func (x *execution) prepareTools(host, mcp []tools.Tool, skillCatalog skills.Cat
 	// A withheld built-in is never sent to the model. Host tools are the host's own choice.
 	catalog = slices.DeleteFunc(catalog, func(tool tools.Tool) bool { return !x.engine.cfg.Builtins.Offers(tool.Name) })
 	x.catalog = make(map[string]tools.Tool)
+	x.filtered = make(map[string]bool)
 	x.validators = make(map[string]recover.Validator)
 	for _, tool := range append(catalog, host...) {
 		if !subagent.AllowsTool(x.depth == 0, x.chain, x.canSpawn(), tool.Name, tool.ReadOnly) {
+			continue
+		}
+		if !x.toolPolicy.Allows(tool.Name) {
+			x.filtered[tool.Name] = true
 			continue
 		}
 		var schema map[string]any
@@ -95,6 +100,18 @@ func (x *execution) prepareTools(host, mcp []tools.Tool, skillCatalog skills.Cat
 		x.catalog[tool.Name] = tool
 		x.validators[tool.Name] = recover.NewValidator(tool.InputSchema)
 		x.specs = append(x.specs, llmtypes.ToolDefinition{Name: tool.Name, Description: tool.Description, InputSchema: schema})
+	}
+	// Capture variant narrowing in descendants' durable policy as well. A
+	// variant edited later cannot widen a resumed child or a later grandchild.
+	x.spawnPolicy = x.toolPolicy.Copy()
+	if x.depth > 0 {
+		x.spawnPolicy = x.spawnPolicy.Copy()
+		x.spawnPolicy.Restricted = true
+		x.spawnPolicy.Allow = nil
+		for name := range x.catalog {
+			x.spawnPolicy.Allow = append(x.spawnPolicy.Allow, name)
+		}
+		x.spawnPolicy = x.spawnPolicy.Copy()
 	}
 	return x.deferTools()
 }
@@ -219,6 +236,15 @@ func (x *execution) callTools(ctx context.Context, calls []llmtypes.ToolUseBlock
 		traced[i].ErrorKind = trace.ErrorInvalidArgs
 		if err != nil {
 			results[i].Content = "invalid tool arguments"
+			continue
+		}
+		if !x.toolPolicy.Allows(call.Name) || x.filtered[call.Name] {
+			traced[i].ErrorKind = trace.ErrorDenied
+			traced[i].Permission = trace.PermissionDeny
+			results[i].Content = fmt.Sprintf("tool %s is not available in context %s; use card_ask to ask the owner", call.Name, x.toolPolicy.ID)
+			x.run.emit(ctx, func(meta events.EventMeta) events.Event {
+				return events.ToolDenied{EventMeta: meta, CallID: call.ID, Name: call.Name, PolicyID: x.toolPolicy.ID, Revision: x.toolPolicy.Revision, Enforcement: "call-deny"}
+			})
 			continue
 		}
 		t, ok := x.catalog[call.Name]

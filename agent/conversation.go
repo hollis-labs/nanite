@@ -214,12 +214,12 @@ var ErrNoStarts = engine.ErrNoStarts
 // start's outcome is its job handle; it posts a notice when it finishes, and
 // Job reads its result. Every start is checked before anything runs. The
 // conversation must be a root chat; its history does not change.
-func (c *Conversation) Dispatch(ctx context.Context, starts []DispatchStart) (*Run, error) {
+func (c *Conversation) Dispatch(ctx context.Context, starts []DispatchStart, policies ...*ToolPolicy) (*Run, error) {
 	requests := make([]subagent.Request, len(starts))
 	for i, s := range starts {
 		requests[i] = subagent.Request{Goal: s.Goal, ReturnSpec: s.ReturnSpec, Variant: s.Variant, Inputs: s.Inputs, Context: s.Context, Background: s.Background}
 	}
-	return c.agent.engine.Dispatch(ctx, c.id, requests)
+	return c.agent.engine.Dispatch(ctx, c.id, requests, policies...)
 }
 
 // PostNotice posts a notice to the conversation: it is announced at once (on

@@ -49,7 +49,7 @@ func (x *execution) deferTools() error {
 				return tools.Result{}, err
 			}
 			spec, ok := x.deferredSpecs[args.Name]
-			if !ok {
+			if !ok || !x.toolPolicy.Allows(args.Name) {
 				return tools.Result{Text: "Deferred tool unavailable: " + args.Name, IsError: true}, nil
 			}
 			raw, err := json.Marshal(spec)

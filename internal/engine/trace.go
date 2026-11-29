@@ -98,7 +98,10 @@ func (e *Engine) writeTrace(ctx context.Context, rec trace.Turn, x *execution, r
 		e.cfg.Logger.WarnContext(ctx, "nanite: trace record invalid", "error", verr)
 		return
 	}
-	events.SetTurnAttributes(ctx, rec.Attributes())
+	attrs := rec.Attributes()
+	p := policyFrom(ctx)
+	attrs = append(attrs, trace.Attribute{Key: "nanite.tool_policy.id", Value: e.scrub.Text(p.ID)}, trace.Attribute{Key: "nanite.tool_policy.revision", Value: e.scrub.Text(p.Revision)})
+	events.SetTurnAttributes(ctx, attrs)
 	if e.cfg.TraceDir != "" {
 		if werr := e.appendTrace(rec); werr != nil {
 			e.cfg.Logger.WarnContext(ctx, "nanite: write trace record", "error", e.scrub.Text(werr.Error()))

@@ -10,6 +10,7 @@ import (
 
 	chat "github.com/hollis-labs/libs/agent/chat"
 	chatstream "github.com/hollis-labs/libs/ui/ui-go/chatstream"
+	"github.com/hollis-labs/nanite/agent"
 	"github.com/hollis-labs/nanite/chatrunner"
 )
 
@@ -29,6 +30,10 @@ func TestTurnProfileHookAndRecovery(t *testing.T) {
 	hookCalls := 0
 	w := newWiredIn(t, dir, false, func(o *chatrunner.Options) {
 		o.ResumeInterrupted = true
+		o.TurnTools = func(context.Context, chat.Turn) (*agent.ToolPolicy, error) {
+			hookCalls++
+			return nil, errors.New("tool hook must not run during recovery")
+		}
 		o.TurnProfile = func(context.Context, chat.Turn) (string, map[string]string, error) {
 			hookCalls++
 			return "", nil, errors.New("new turns refused")
@@ -51,7 +56,7 @@ func TestTurnProfileHookAndRecovery(t *testing.T) {
 	if hookCalls != 0 {
 		t.Fatal("recovery called current profile hook")
 	}
-	if _, err := w.runner.Start(t.Context(), chat.Turn{ConversationID: w.conv, Text: "new"}); err == nil || !strings.Contains(err.Error(), "new turns refused") {
+	if _, err := w.runner.Start(t.Context(), chat.Turn{ConversationID: w.conv, Text: "new"}); err == nil || !strings.Contains(err.Error(), "tool hook must not run during recovery") {
 		t.Fatalf("hook error: %v", err)
 	}
 }

@@ -15,6 +15,8 @@ import (
 )
 
 type Turn struct {
+	ToolPolicy                                   json.RawMessage   `json:",omitempty"`
+	ToolPolicyVersion                            int               `json:",omitempty"`
 	AgentDir                                     string            `json:",omitempty"`
 	Headers                                      map[string]string `json:",omitempty"`
 	ID, UserMessageID, Status, StopReason, Error string
@@ -84,12 +86,24 @@ func (j *Journal) ResumeTurn(turn Turn, at time.Time) error {
 }
 
 type messageBody struct {
-	Role         string          `json:"role"`
-	Content      json.RawMessage `json:"content"`
-	NaniteTurnID string          `json:"nanite_turn_id"`
+	Role              string          `json:"role"`
+	Content           json.RawMessage `json:"content"`
+	NaniteTurnID      string          `json:"nanite_turn_id"`
+	ToolPolicy        json.RawMessage `json:"nanite_tool_policy,omitempty"`
+	ToolPolicyVersion int             `json:"nanite_tool_policy_version,omitempty"`
 }
 
 func (j *Journal) AppendMessage(message Message, parent *string) error {
+	return j.appendMessage(message, parent, nil)
+}
+
+// AppendTurnMessage commits the admitted policy and initial user message in
+// the same projection transaction, and carries both in one durable record.
+func (j *Journal) AppendTurnMessage(message Message, parent *string, turn Turn) error {
+	return j.appendMessage(message, parent, &turn)
+}
+
+func (j *Journal) appendMessage(message Message, parent *string, turn *Turn) error {
 	blocks, err := json.Marshal(message.Blocks)
 	if err != nil {
 		return err
@@ -98,7 +112,12 @@ func (j *Journal) AppendMessage(message Message, parent *string) error {
 	if role == "tool" {
 		role = "user"
 	}
-	body, err := json.Marshal(messageBody{Role: role, Content: blocks, NaniteTurnID: message.TurnID})
+	payload := messageBody{Role: role, Content: blocks, NaniteTurnID: message.TurnID}
+	if turn != nil {
+		payload.ToolPolicy = turn.ToolPolicy
+		payload.ToolPolicyVersion = turn.ToolPolicyVersion
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
@@ -233,9 +252,9 @@ func projectTurn(ctx context.Context, tx core.Tx, conversation string, turn Turn
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO turns(id,conversation_id,seq,status,user_message_id,started_at,agent_dir,headers_json)
-   VALUES(?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM turns WHERE conversation_id=?),'running',?,?,?,?)
-   ON CONFLICT(id) DO NOTHING`, turn.ID, conversation, conversation, turn.UserMessageID, format(at), turn.AgentDir, string(headers))
+		_, err = tx.ExecContext(ctx, `INSERT INTO turns(id,conversation_id,seq,status,user_message_id,started_at,agent_dir,headers_json,tool_policy,tool_policy_version)
+   VALUES(?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM turns WHERE conversation_id=?),'running',?,?,?,?,?,?)
+   ON CONFLICT(id) DO NOTHING`, turn.ID, conversation, conversation, turn.UserMessageID, format(at), turn.AgentDir, string(headers), nullablePolicy(turn.ToolPolicy), turn.ToolPolicyVersion)
 		return err
 	}
 	if subtype == "nanite.turn.resume" {
@@ -259,6 +278,12 @@ func projectTurn(ctx context.Context, tx core.Tx, conversation string, turn Turn
 }
 
 func projectMessage(ctx context.Context, tx core.Tx, conversation, id string, at time.Time, body messageBody, cursor string) error {
+	if body.ToolPolicyVersion != 0 {
+		_, err := tx.ExecContext(ctx, "UPDATE turns SET tool_policy=?,tool_policy_version=? WHERE id=? AND conversation_id=? AND user_message_id=?", nullablePolicy(body.ToolPolicy), body.ToolPolicyVersion, body.NaniteTurnID, conversation, id)
+		if err != nil {
+			return err
+		}
+	}
 	var blocks []struct{ Type, Text string }
 	if err := json.Unmarshal(body.Content, &blocks); err != nil {
 		return err
@@ -329,4 +354,11 @@ func titleFrom(text string) string {
 		title = append(title[:59], '…')
 	}
 	return string(title)
+}
+
+func nullablePolicy(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	return string(raw)
 }

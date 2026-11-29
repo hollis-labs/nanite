@@ -10,9 +10,11 @@ import (
 	"sync"
 	"time"
 
+	chat "github.com/hollis-labs/libs/agent/chat"
 	"github.com/hollis-labs/libs/agent/desk"
 	chatstream "github.com/hollis-labs/libs/ui/ui-go/chatstream"
 	"github.com/hollis-labs/nanite/agent"
+	"github.com/hollis-labs/nanite/internal/toolpolicy"
 )
 
 // ActivityDeskPlan reports the front desk's plan for a turn's message.
@@ -134,15 +136,17 @@ type deskChat struct {
 
 // planRun is a plan being carried out on one chat.
 type planRun struct {
-	id       string
-	chatID   string
-	topic    desk.TopicID
-	plan     desk.Plan
-	state    map[string]desk.WorkState // item ID → state
-	result   map[string]string         // item ID → result text
-	attempts map[string]int            // item ID → failed dispatch attempts
-	asked    map[string]string         // item ID → question ID, while open
-	refs     map[desk.Ref]string       // delegated ref → item ID
+	toolPolicy        json.RawMessage
+	toolPolicyVersion int
+	id                string
+	chatID            string
+	topic             desk.TopicID
+	plan              desk.Plan
+	state             map[string]desk.WorkState // item ID → state
+	result            map[string]string         // item ID → result text
+	attempts          map[string]int            // item ID → failed dispatch attempts
+	asked             map[string]string         // item ID → question ID, while open
+	refs              map[desk.Ref]string       // delegated ref → item ID
 }
 
 func (p *planRun) workID(item string) string { return p.id + "/" + item }
@@ -588,28 +592,6 @@ func (d *Desk) advanceWith(ctx context.Context, chatID string, c *agent.Conversa
 	var err error
 	if len(subtasks) > 0 {
 		err = d.dispatch(ctx, chatID, c, subtasks)
-		if err != nil {
-			// Put them back to start later. A held conversation is
-			// retried when its run ends; any other failure counts, and an
-			// item that keeps failing is given up.
-			busy := errors.Is(err, agent.ErrBusy)
-			var failed []pick
-			d.mu.Lock()
-			for _, p := range subtasks {
-				p.run.state[p.item.ID] = desk.WorkPlanned
-				if !busy {
-					p.run.attempts[p.item.ID]++
-					if p.run.attempts[p.item.ID] >= maxDispatchAttempts {
-						failed = append(failed, p)
-					}
-				}
-			}
-			d.mu.Unlock()
-			for _, p := range failed {
-				d.finish(p.run, p.item.ID, false, "could not start: "+err.Error())
-				d.submit(chatID, desk.Item{ID: p.run.workID(p.item.ID), Topic: p.run.topic, Kind: desk.ItemFailure, Title: p.item.Goal, Text: "could not start: " + err.Error(), Source: "desk"})
-			}
-		}
 	}
 	d.prune(chatID)
 	d.pump(chatID)
@@ -628,6 +610,58 @@ func (d *Desk) dispatch(ctx context.Context, chatID string, c *agent.Conversatio
 	d.mu.Unlock()
 	chat.dispatching.Lock()
 	defer chat.dispatching.Unlock()
+	// Each plan keeps its own spawn boundary. Independent plans must not
+	// intersect each other simply because their ready work shares a batch.
+	var failures []error
+	for start := 0; start < len(picks); {
+		end := start + 1
+		for end < len(picks) && picks[end].run == picks[start].run {
+			end++
+		}
+		if err := d.dispatchPlan(ctx, chatID, c, picks[start:end]); err != nil {
+			d.dispatchFailed(chatID, picks[start:end], err)
+			failures = append(failures, err)
+		}
+		start = end
+	}
+	return errors.Join(failures...)
+}
+
+func (d *Desk) dispatchPlan(ctx context.Context, chatID string, c *agent.Conversation, picks []pick) error {
+	plan := picks[0].run
+	d.mu.Lock()
+	raw, version := append(json.RawMessage(nil), plan.toolPolicy...), plan.toolPolicyVersion
+	d.mu.Unlock()
+	if version != 0 || len(raw) > 0 {
+		saved, err := toolpolicy.Decode(raw, version)
+		if err != nil {
+			return err
+		}
+		var scopeErr error
+		ctx, scopeErr = d.r.agent.TurnContext(ctx, agent.Input{Tools: &saved})
+		if scopeErr != nil {
+			return scopeErr
+		}
+	}
+	if c == nil {
+		var err error
+		ctx, err = d.r.dispatchTools(ctx, chat.Turn{ConversationID: chatID}, nil)
+		if err != nil {
+			return err
+		}
+	}
+	if version == 0 && len(raw) == 0 {
+		saved := agent.ToolPolicyFromContext(ctx)
+		if saved == nil {
+			saved = &agent.ToolPolicy{}
+		}
+		d.mu.Lock()
+		plan.toolPolicy, plan.toolPolicyVersion = toolpolicy.Encode(*saved), 1
+		d.mu.Unlock()
+	}
+	if err := d.persistChecked(chatID); err != nil {
+		return err
+	}
 	starts := make([]agent.DispatchStart, len(picks))
 	for i, p := range picks {
 		starts[i] = agent.DispatchStart{Variant: d.variant(p.item.Kind), Goal: d.goal(p.run, p.item), Background: true,
@@ -638,7 +672,7 @@ func (d *Desk) dispatch(ctx context.Context, chatID string, c *agent.Conversatio
 	if c != nil {
 		outcomes, err = dispatchOn(ctx, c, starts)
 	} else {
-		outcomes, err = d.r.hostDispatch(ctx, chatID, starts)
+		outcomes, err = d.r.hostDispatchPrepared(ctx, chatID, starts)
 	}
 	if err != nil {
 		return err
@@ -1072,5 +1106,28 @@ func (d *Desk) stop() {
 		if c.timer != nil {
 			c.timer.Stop()
 		}
+	}
+}
+
+func (d *Desk) dispatchFailed(chatID string, picks []pick, err error) {
+	// Put them back to start later. A held conversation is
+	// retried when its run ends; any other failure counts, and an
+	// item that keeps failing is given up.
+	busy := errors.Is(err, agent.ErrBusy)
+	var failed []pick
+	d.mu.Lock()
+	for _, p := range picks {
+		p.run.state[p.item.ID] = desk.WorkPlanned
+		if !busy {
+			p.run.attempts[p.item.ID]++
+			if p.run.attempts[p.item.ID] >= maxDispatchAttempts {
+				failed = append(failed, p)
+			}
+		}
+	}
+	d.mu.Unlock()
+	for _, p := range failed {
+		d.finish(p.run, p.item.ID, false, "could not start: "+err.Error())
+		d.submit(chatID, desk.Item{ID: p.run.workID(p.item.ID), Topic: p.run.topic, Kind: desk.ItemFailure, Title: p.item.Goal, Text: "could not start: " + err.Error(), Source: "desk"})
 	}
 }

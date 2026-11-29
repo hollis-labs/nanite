@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hollis-labs/nanite/internal/toolpolicy"
 )
@@ -40,6 +41,31 @@ func prepareToolPolicy(ctx context.Context, in *Input) (context.Context, error) 
 	}
 	in.Tools = &p
 	return context.WithValue(ctx, toolPolicyKey{}, &p), nil
+}
+
+// childToolPolicy resolves a child's own immutable boundary for both model
+// turns and host-recorded exchanges. A later ancestor policy is not evidence
+// of the original spawn boundary.
+func (e *Engine) childToolPolicy(ctx context.Context, id string) (toolpolicy.Policy, error) {
+	raw, version, err := e.cfg.Store.LastToolPolicy(ctx, id)
+	if err != nil {
+		return toolpolicy.Policy{}, err
+	}
+	if version != 0 || len(raw) > 0 {
+		return toolpolicy.Decode(raw, version)
+	}
+	if admission, ok := ctx.Value(childAdmissionKey{}).(childAdmission); ok && admission.id == id {
+		return admission.policy.Copy(), nil
+	}
+	history, err := e.cfg.Store.History(ctx, id)
+	if err != nil {
+		return toolpolicy.Policy{}, err
+	}
+	if len(history) == 0 {
+		return toolpolicy.Policy{}, fmt.Errorf("%w: child never reached admission; start a new subtask", toolpolicy.ErrUnreadable)
+	}
+	// A genuine legacy child's history predates policy persistence.
+	return toolpolicy.Policy{}, nil
 }
 
 // ToolPolicyFromContext returns a detached admitted policy for host persistence.

@@ -76,6 +76,9 @@ func TestToolPolicyDispatchAndBackgroundKeepSpawnBoundary(t *testing.T) {
 			if scopeErr != nil {
 				t.Fatal(scopeErr)
 			}
+			if err := e.Record(fresh, child.ID, "host exchange", "handled"); err != nil {
+				t.Fatal(err)
+			}
 			childRun, childErr := e.Send(fresh, child.ID, Input{Text: "work", Tools: &toolpolicy.Policy{}})
 			if childErr != nil {
 				t.Fatal(childErr)
@@ -121,6 +124,9 @@ func TestToolPolicyUnadmittedChildRefusesAfterParentLoosens(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+			}
+			if err := e.Record(ctx, child.ID, "host exchange", "handled"); !errors.Is(err, toolpolicy.ErrUnreadable) {
+				t.Fatalf("unadmitted child accepted a host exchange: %v", err)
 			}
 			run, err := e.Send(ctx, child.ID, Input{Text: "reopen", Tools: &toolpolicy.Policy{}})
 			if run != nil {

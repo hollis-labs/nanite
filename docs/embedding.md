@@ -271,7 +271,8 @@ available tool. Policies are bounded to 64 KiB and 4096 total names.
 Nanite copies the policy before admitting a turn. Mutating the caller's
 slices or replacing host tools cannot change an active turn. A child inherits
 the parent's admitted snapshot and variant narrowing; a child-supplied
-policy can only narrow it. New root sends with nil `Tools` are unrestricted.
+policy can only narrow it. Recording a host-handled exchange in a child
+preserves that boundary as well. New root sends with nil `Tools` are unrestricted.
 `Conversation.Dispatch(ctx, starts, policy)` accepts an optional policy;
 nil inherits the conversation's last root turn. `agent.ToolPolicyFromContext`
 returns a detached copy admitted through `Agent.TurnContext` for hosts that

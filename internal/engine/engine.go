@@ -477,7 +477,8 @@ func (e *Engine) Record(ctx context.Context, id, userText, answer string) error 
 	if e.busyLocked(id) {
 		return ErrBusy
 	}
-	if _, err := e.cfg.Store.Conversation(ctx, id); err != nil {
+	info, err := e.cfg.Store.Conversation(ctx, id)
+	if err != nil {
 		return err
 	}
 	interrupted, err := e.cfg.Store.Interrupted(ctx, id)
@@ -501,6 +502,13 @@ func (e *Engine) Record(ctx context.Context, id, userText, answer string) error 
 		if err != nil {
 			return err
 		}
+	}
+	if info.ParentID != "" {
+		inherited, inheritErr := e.childToolPolicy(ctx, id)
+		if inheritErr != nil {
+			return inheritErr
+		}
+		savedPolicy = toolpolicy.Intersect(inherited, savedPolicy)
 	}
 	journal, err := e.cfg.Store.OpenJournal(ctx, id)
 	if err != nil {
@@ -592,32 +600,9 @@ func (e *Engine) startRun(ctx context.Context, id string, input Input, resume bo
 	// A child reached directly still inherits its durable boundary, even
 	// if the caller supplies a fresh unrestricted context or explicit policy.
 	if interrupted == nil && info.ParentID != "" {
-		raw, version, readErr := e.cfg.Store.LastToolPolicy(ctx, info.ID)
-		if readErr != nil {
-			return nil, readErr
-		}
-		var inherited toolpolicy.Policy
-		if version != 0 || len(raw) > 0 {
-			saved, decodeErr := toolpolicy.Decode(raw, version)
-			if decodeErr != nil {
-				return nil, decodeErr
-			}
-			inherited = saved
-		} else if admission, ok := ctx.Value(childAdmissionKey{}).(childAdmission); ok && admission.id == info.ID {
-			saved := admission.policy.Copy()
-			inherited = saved
-		} else {
-			// Without a first-turn journal, a recovered child has no durable
-			// spawn boundary. The parent's latest policy may already be looser.
-			history, historyErr := e.cfg.Store.History(ctx, info.ID)
-			if historyErr != nil {
-				return nil, historyErr
-			}
-			if len(history) == 0 {
-				return nil, fmt.Errorf("%w: child never reached admission; start a new subtask", toolpolicy.ErrUnreadable)
-			}
-			// A genuine legacy child's history predates policy persistence.
-			inherited = toolpolicy.Policy{}
+		inherited, inheritErr := e.childToolPolicy(ctx, info.ID)
+		if inheritErr != nil {
+			return nil, inheritErr
 		}
 		bound := Input{Tools: &inherited}
 		ctx, err = prepareToolPolicy(ctx, &bound)

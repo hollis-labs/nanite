@@ -282,8 +282,12 @@ For chatrunner, set `Options.TurnTools` to
 user, auto, errand, notice and mailbox turns, desk intake and host dispatch.
 An error refuses admission before model/job work or mailbox acknowledgement.
 A policy passed to `Runner.Dispatch(ctx, chatID, starts, policy)` intersects
-the hook result. Both Dispatch methods retain ordinary old call syntax but
-have a new variadic signature for method-value/interface users.
+the hook result. A nil hook result leaves the policy unset: new root sends,
+including desk planning before the turn, use the unrestricted default. A
+standalone dispatch without an admitted or explicit policy inherits the last
+root policy; return an explicit unrestricted policy to loosen that dispatch.
+Both Dispatch methods retain ordinary old call syntax but have a new variadic
+signature for method-value/interface users.
 
 The policy is stored with the initial user message as versioned JSON and a
 digest. SQLite migrates automatically. Resume does not call the current

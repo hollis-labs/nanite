@@ -365,6 +365,14 @@ func (r *Runner) Start(ctx context.Context, turn chat.Turn) (chat.Run, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A new root's nil policy means unrestricted. Admit that default before
+	// desk intake, so its dispatch cannot inherit the previous root's policy.
+	if agent.ToolPolicyFromContext(ctx) == nil {
+		ctx, err = r.agent.TurnContext(ctx, agent.Input{Tools: &agent.ToolPolicy{}})
+		if err != nil {
+			return nil, err
+		}
+	}
 	person := source == ""
 	if !person {
 		// Only the owner's new message replaces their interrupted turn. A

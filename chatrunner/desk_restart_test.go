@@ -486,3 +486,24 @@ func TestToolPolicyDeskRestartKeepsSpawnRestriction(t *testing.T) {
 		}
 	}
 }
+
+func TestToolPolicyNilNewRootDoesNotReusePreviousDeskBoundary(t *testing.T) {
+	h := newRestartHost(t)
+	r := h.open(t, &brain{}, slowPlan(), func(o *chatrunner.Options) {
+		o.TurnTools = func(_ context.Context, turn chat.Turn) (*agent.ToolPolicy, error) {
+			if turn.Text == "hello" {
+				return &agent.ToolPolicy{ID: "previous", Restricted: true}, nil
+			}
+			return nil, nil
+		}
+	})
+	turn(t, r, "hello")
+	for _, ev := range turn(t, r, twoSteps) {
+		if ev.Verb == chatstream.VerbActivity && ev.Kind == chatrunner.ActivityDeskPlan {
+			if v := activityValue(t, ev); v["disposition"] == "failed" {
+				t.Fatalf("new unrestricted root inherited previous policy: %v", v)
+			}
+		}
+	}
+	h.waitNotices(t, "new root plan results", "alpha-result", "beta-result")
+}

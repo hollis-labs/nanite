@@ -34,11 +34,15 @@ import (
 	"github.com/hollis-labs/nanite/internal/slots"
 	"github.com/hollis-labs/nanite/internal/store"
 	"github.com/hollis-labs/nanite/internal/subagent"
+	"github.com/hollis-labs/nanite/internal/toolpolicy"
 	"github.com/hollis-labs/nanite/internal/tools"
 	transcriptlog "github.com/hollis-labs/nanite/internal/transcript"
 )
 
 type execution struct {
+	toolPolicy  toolpolicy.Policy
+	spawnPolicy toolpolicy.Policy
+	filtered    map[string]bool
 	// toolPkgs are the agent's tool packages, read for this turn, and
 	// pkgNotes what an approval prompt shows about each, by package name.
 	toolPkgs   map[string]authored.ToolPackage
@@ -387,7 +391,7 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		return events.Result{}, err
 	}
 	e.warnCuts(ctx, info.ID, assembled.Report)
-	x := &execution{engine: e, run: r, info: info, definition: def, provider: model, assembled: assembled, policy: pdp, loop: loopdetect.New(),
+	x := &execution{toolPolicy: policyFrom(ctx), engine: e, run: r, info: info, definition: def, provider: model, assembled: assembled, policy: pdp, loop: loopdetect.New(),
 		summaryProvider: summaryProvider, summaryModel: summaryModel,
 		variants: variants, variant: variant, chain: chain, depth: depth, root: root, lineage: lineage, source: input.Source, toolPkgs: toolPkgs}
 	if depth > 0 {
@@ -449,7 +453,7 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	}
 
 	now := time.Now().UTC()
-	record := store.Turn{ID: r.id, UserMessageID: store.NewID(now), AgentDir: input.AgentDir, Headers: input.Headers}
+	record := store.Turn{ToolPolicy: toolpolicy.Encode(x.spawnPolicy), ToolPolicyVersion: 1, ID: r.id, UserMessageID: store.NewID(now), AgentDir: input.AgentDir, Headers: input.Headers}
 	if interrupted != nil {
 		record.UserMessageID = interrupted.UserMessageID
 		x.result.Steps = resume.Steps
@@ -472,7 +476,10 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		if block, ok := e.turnContext(assembled); ok {
 			message.Blocks = append([]llmtypes.ContentBlock{block}, message.Blocks...)
 		}
-		err = x.append(message)
+		err = journal.AppendTurnMessage(message, x.parent, record)
+		if err == nil {
+			x.addMessage(message)
+		}
 	}
 	// In-turn slots travel in the messages (this turn's or an earlier one);
 	// drop them from the window's accounting so compaction does not count

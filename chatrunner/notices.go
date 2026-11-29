@@ -199,8 +199,13 @@ func (n *noticeTurn) Events() iter.Seq2[chatstream.Event, error] {
 			yield(chatstream.Event{Verb: chatstream.VerbRunAbort, Reason: chat.AbortCanceled}, nil)
 			return
 		}
-		x, err := n.runner.begin(context.Background(), n.turn, func(c *agent.Conversation, runCtx context.Context) (*agent.Run, error) {
-			in := agent.Input{Source: agent.SourceNotice}
+		ctx, in, policyErr := n.runner.prepareTurn(context.Background(), n.turn, agent.Input{Source: agent.SourceNotice})
+		if policyErr != nil {
+			n.mu.Unlock()
+			yield(chatstream.Event{}, policyErr)
+			return
+		}
+		x, err := n.runner.begin(ctx, n.turn, func(c *agent.Conversation, runCtx context.Context) (*agent.Run, error) {
 			if n.runner.opts.Situation != nil {
 				sit := n.runner.opts.Situation(n.turn)
 				in.Situation = &sit

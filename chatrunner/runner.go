@@ -21,6 +21,9 @@ import (
 
 // Options configures a Runner.
 type Options struct {
+	// TurnTools resolves the tool boundary for every new root turn or dispatch.
+	// An error refuses admission. Recovery restores the journal without this hook.
+	TurnTools func(context.Context, chat.Turn) (*agent.ToolPolicy, error)
 	// Mailbox enables slow polling of the agent’s Tether mailbox.
 	Mailbox *MailboxOptions
 
@@ -358,15 +361,9 @@ func (r *Runner) Start(ctx context.Context, turn chat.Turn) (chat.Run, error) {
 		return nil, err
 	}
 	in := agent.Input{Text: turn.Text, Source: source}
-	if r.opts.TurnProfile != nil {
-		in.AgentDir, in.Headers, err = r.opts.TurnProfile(ctx, turn)
-		if err != nil {
-			return nil, err
-		}
-		ctx, err = r.agent.TurnContext(ctx, in)
-		if err != nil {
-			return nil, err
-		}
+	ctx, in, err = r.prepareTurn(ctx, turn, in)
+	if err != nil {
+		return nil, err
 	}
 	person := source == ""
 	if !person {
@@ -568,11 +565,15 @@ func (r *Runner) SteerFocus(ctx context.Context, conversationID, view string) (a
 // It returns once every foreground start has ended, with one outcome per
 // start; a background start's outcome is its job handle, and its finish is
 // announced as a nanite.notice. It needs Options.Observe.
-func (r *Runner) Dispatch(ctx context.Context, conversationID string, starts []agent.DispatchStart) ([]agent.Dispatched, error) {
+func (r *Runner) Dispatch(ctx context.Context, conversationID string, starts []agent.DispatchStart, policies ...*agent.ToolPolicy) ([]agent.Dispatched, error) {
 	if r.opts.Observe == nil {
 		return nil, errors.New("chatrunner: Dispatch needs Options.Observe")
 	}
 	turn := chat.Turn{ConversationID: conversationID}
+	ctx, err := r.dispatchTools(ctx, turn, policies)
+	if err != nil {
+		return nil, err
+	}
 	x, err := r.begin(ctx, turn, func(c *agent.Conversation, runCtx context.Context) (*agent.Run, error) {
 		return c.Dispatch(runCtx, starts)
 	})
@@ -622,6 +623,11 @@ func (r *Runner) Info(_ context.Context, conversationID string) (chat.Info, erro
 func (r *Runner) Record(ctx context.Context, turn chat.Turn, answer string) error {
 	if strings.TrimSpace(turn.Text) == "" || strings.TrimSpace(answer) == "" {
 		return nil
+	}
+	var err error
+	ctx, _, err = r.prepareTurn(ctx, turn, agent.Input{})
+	if err != nil {
+		return err
 	}
 	c, err := r.conversation(ctx, turn.ConversationID)
 	if err != nil {
@@ -730,6 +736,14 @@ func (r *Runner) beginAfterDesk(ctx context.Context, turn chat.Turn, start func(
 // starts return their job handles at once, and their finishes arrive as
 // notices.
 func (r *Runner) hostDispatch(ctx context.Context, chatID string, starts []agent.DispatchStart) ([]agent.Dispatched, error) {
+	ctx, err := r.dispatchTools(ctx, chat.Turn{ConversationID: chatID}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return r.hostDispatchPrepared(ctx, chatID, starts)
+}
+
+func (r *Runner) hostDispatchPrepared(ctx context.Context, chatID string, starts []agent.DispatchStart) ([]agent.Dispatched, error) {
 	x, err := r.beginRun(ctx, chat.Turn{ConversationID: chatID}, true, func(c *agent.Conversation, runCtx context.Context) (*agent.Run, error) {
 		return c.Dispatch(runCtx, starts)
 	})
@@ -754,4 +768,41 @@ func (r *Runner) chatID(naniteID string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.chats[naniteID]
+}
+
+// dispatchTools runs the same fail-closed hook before any host-started job.
+func (r *Runner) dispatchTools(ctx context.Context, turn chat.Turn, policies []*agent.ToolPolicy) (context.Context, error) {
+	if len(policies) > 1 {
+		return ctx, errors.New("chatrunner: dispatch accepts at most one tool policy")
+	}
+	var err error
+	ctx, _, err = r.prepareTurn(ctx, turn, agent.Input{})
+	if err != nil {
+		return ctx, err
+	}
+	// Explicit caller input may only narrow a resolved hook policy.
+	if len(policies) == 1 && policies[0] != nil {
+		return r.agent.TurnContext(ctx, agent.Input{Tools: policies[0]})
+	}
+	return ctx, nil
+}
+
+// prepareTurn is shared by every new root input path. It runs before desk
+// planning, notice delivery, mailbox acknowledgement or child dispatch.
+func (r *Runner) prepareTurn(ctx context.Context, turn chat.Turn, in agent.Input) (context.Context, agent.Input, error) {
+	var err error
+	if r.opts.TurnTools != nil {
+		in.Tools, err = r.opts.TurnTools(ctx, turn)
+		if err != nil {
+			return ctx, in, fmt.Errorf("chatrunner: turn tool policy: %w", err)
+		}
+	}
+	if r.opts.TurnProfile != nil {
+		in.AgentDir, in.Headers, err = r.opts.TurnProfile(ctx, turn)
+		if err != nil {
+			return ctx, in, err
+		}
+	}
+	ctx, err = r.agent.TurnContext(ctx, in)
+	return ctx, in, err
 }

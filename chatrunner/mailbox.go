@@ -205,14 +205,21 @@ func (m *mailRun) Events() iter.Seq2[chatstream.Event, error] {
 			return
 		}
 		m.started = true
-		x, err := m.runner.begin(m.runner.noticeCtx, m.turn, func(c *agent.Conversation, ctx context.Context) (*agent.Run, error) {
+		ctx, in, policyErr := m.runner.prepareTurn(m.runner.noticeCtx, m.turn, agent.Input{Source: agent.SourceNotice})
+		if policyErr != nil {
+			m.mu.Unlock()
+			m.finish()
+			yield(chatstream.Event{}, policyErr)
+			return
+		}
+		x, err := m.runner.begin(ctx, m.turn, func(c *agent.Conversation, ctx context.Context) (*agent.Run, error) {
 			if c.Interrupted() != nil {
 				return nil, agent.ErrBusy
 			}
 			if err := m.before(); err != nil {
 				return nil, err
 			}
-			return c.Send(ctx, agent.Input{Source: agent.SourceNotice})
+			return c.Send(ctx, in)
 		})
 		m.inner = x
 		m.mu.Unlock()

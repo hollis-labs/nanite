@@ -55,6 +55,9 @@ func follow(ctx context.Context, run *Run, sub followed, interval time.Duration,
 	pass := func(e events.Event) {
 		forward(ctx, func(meta events.EventMeta) events.Event {
 			switch e := e.(type) {
+			case events.ToolDenied:
+				e.EventMeta = meta
+				return e
 			case events.SubagentStarted:
 				e.EventMeta = meta
 				return e
@@ -113,6 +116,8 @@ func follow(ctx context.Context, run *Run, sub followed, interval time.Duration,
 		case events.Question:
 			// A caller following without a host has no way to answer.
 			_ = run.Answer(e.ID, events.Answer{Value: []byte("null")})
+		case events.ToolDenied:
+			pass(e)
 		case events.ToolCallStarted:
 			own.Step = max(int(run.steps.Load()), 1)
 			own.Tool, own.StatusLine = e.Name, fmt.Sprintf("step %d: calling %s", own.Step, e.Name)

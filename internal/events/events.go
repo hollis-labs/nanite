@@ -301,3 +301,9 @@ type BudgetWarning struct {
 	Day           string
 	Tokens, Limit int64
 }
+
+// ToolDenied records a per-turn tool boundary denial before authorization.
+type ToolDenied struct {
+	EventMeta
+	CallID, Name, PolicyID, Revision, Enforcement string
+}

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.19.0
+
+- Upgrade the OpenTelemetry SDK to v1.47.0 for GO-2026-6974.
+- Hosts can attach `agent.Input.Tools` to each turn and use
+  `chatrunner.Options.TurnTools` on every new root input path. Exact-name
+  restrictions filter the complete offered and callable catalog; forbidden
+  calls produce `ToolDenied` before permission checks. Deferred discovery
+  honors the same boundary. `Agent.Capabilities().ToolPolicy` reports support.
+- Policies are copied, validated and journaled with the initial user message.
+  Recovery restores the original versioned snapshot, and refuses corrupt or
+  missing new-format snapshots with `ErrToolPolicyUnreadable`. Legacy turns
+  retain their unrestricted behavior. SQLite migration is automatic.
+- Descendants may only narrow their parent policy. Background job specs and
+  desk plans retain the spawn boundary; restarted desk steps cannot widen it.
+  `Dispatch` accepts an optional policy, otherwise inheriting the last root
+  policy. Existing call sites remain valid; method-value interfaces must
+  accept the new variadic argument. Approval and runtime safety floors remain.
+
 ## 0.18.0
 
 Nanite works in any directory, the way `claude` and `codex` do: run it in a project and the

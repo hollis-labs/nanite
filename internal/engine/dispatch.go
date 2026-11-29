@@ -19,6 +19,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/permission"
 	"github.com/hollis-labs/nanite/internal/store"
 	"github.com/hollis-labs/nanite/internal/subagent"
+	"github.com/hollis-labs/nanite/internal/toolpolicy"
 	"github.com/hollis-labs/nanite/internal/tools"
 )
 
@@ -54,7 +55,7 @@ var ErrNoStarts = errors.New("nanite: dispatch needs at least one start")
 
 // Dispatch starts subtasks on a root conversation for the host. Every start
 // is checked before anything runs; a bad one fails the whole call.
-func (e *Engine) Dispatch(ctx context.Context, id string, starts []subagent.Request) (*Run, error) {
+func (e *Engine) Dispatch(ctx context.Context, id string, starts []subagent.Request, policies ...*toolpolicy.Policy) (*Run, error) {
 	if len(starts) == 0 {
 		return nil, ErrNoStarts
 	}
@@ -69,8 +70,39 @@ func (e *Engine) Dispatch(ctx context.Context, id string, starts []subagent.Requ
 	if err := e.runGate(ctx, id, false); err != nil {
 		return nil, err
 	}
+	admissionInfo, admissionErr := e.cfg.Store.Conversation(ctx, id)
+	if admissionErr != nil {
+		return nil, admissionErr
+	}
+	if admissionInfo.ParentID != "" {
+		return nil, fmt.Errorf("dispatch starts subtasks on a root conversation; %s is a subtask", id)
+	}
 	input := Input{}
+	if len(policies) > 1 {
+		return nil, fmt.Errorf("dispatch accepts at most one tool policy")
+	}
+	if len(policies) == 1 {
+		input.Tools = policies[0]
+	}
+	if input.Tools == nil && ctx.Value(toolPolicyKey{}) == nil {
+		raw, version, readErr := e.cfg.Store.LastToolPolicy(ctx, id)
+		if readErr != nil {
+			return nil, readErr
+		}
+		p, decodeErr := toolpolicy.Decode(raw, version)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		input.Tools = &p
+	}
 	var err error
+	ctx, err = prepareToolPolicy(ctx, &input)
+	if err != nil {
+		return nil, err
+	}
+	if !input.Tools.Allows(subagent.ToolName) {
+		return nil, fmt.Errorf("dispatch: subtask is not available in context %s", input.Tools.ID)
+	}
 	ctx, err = e.prepareProfile(ctx, &input)
 	if err != nil {
 		return nil, err
@@ -80,7 +112,7 @@ func (e *Engine) Dispatch(ctx context.Context, id string, starts []subagent.Requ
 		variants, loadErr = p.variants, nil
 	}
 	for i, start := range starts {
-		if start.Background && !e.cfg.Builtins.Offers("background_status") {
+		if start.Background && (!e.cfg.Builtins.Offers("background_status") || !input.Tools.Allows("background_status")) {
 			return nil, fmt.Errorf("dispatch start %d: background subtasks need the background tools, which this agent does not offer", i+1)
 		}
 		if err := checkStart(start, variants); err != nil {
@@ -184,7 +216,7 @@ func (e *Engine) dispatch(ctx context.Context, r *Run, info store.Conversation, 
 	if err != nil {
 		return events.Result{}, err
 	}
-	x := &execution{engine: e, run: r, info: info, definition: def, policy: pdp, variants: variants, root: info, lineage: []string{info.ID}}
+	x := &execution{spawnPolicy: policyFrom(ctx), toolPolicy: policyFrom(ctx), engine: e, run: r, info: info, definition: def, policy: pdp, variants: variants, root: info, lineage: []string{info.ID}}
 	x.shared = sharedBudget(ctx, 0, e.cfg.TurnTokenBudget)
 	tr.x = x
 	out := make([]events.Dispatched, len(starts))

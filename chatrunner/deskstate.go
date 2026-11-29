@@ -43,14 +43,16 @@ type savedChat struct {
 }
 
 type savedPlan struct {
-	ID       string                    `json:"id"`
-	Topic    desk.TopicID              `json:"topic"`
-	Plan     desk.Plan                 `json:"plan"`
-	State    map[string]desk.WorkState `json:"state"`
-	Result   map[string]string         `json:"result,omitempty"`
-	Attempts map[string]int            `json:"attempts,omitempty"`
-	Asked    map[string]string         `json:"asked,omitempty"`
-	Refs     []savedRef                `json:"refs,omitempty"`
+	ToolPolicy        json.RawMessage           `json:"tool_policy,omitempty"`
+	ToolPolicyVersion int                       `json:"tool_policy_version,omitempty"`
+	ID                string                    `json:"id"`
+	Topic             desk.TopicID              `json:"topic"`
+	Plan              desk.Plan                 `json:"plan"`
+	State             map[string]desk.WorkState `json:"state"`
+	Result            map[string]string         `json:"result,omitempty"`
+	Attempts          map[string]int            `json:"attempts,omitempty"`
+	Asked             map[string]string         `json:"asked,omitempty"`
+	Refs              []savedRef                `json:"refs,omitempty"`
 }
 
 type savedRef struct {
@@ -77,7 +79,7 @@ func (d *Desk) snapshotLocked(chatID string, c *deskChat) savedChat {
 	s := savedChat{Version: deskStateV1, ChatID: chatID, Seq: d.seq, Suggested: maps.Clone(c.suggested), SuggestedAt: maps.Clone(c.suggestedAt),
 		Retired: slices.Clone(c.retired)}
 	for _, p := range c.plans {
-		sp := savedPlan{ID: p.id, Topic: p.topic, Plan: p.plan, State: maps.Clone(p.state), Result: maps.Clone(p.result),
+		sp := savedPlan{ToolPolicy: slices.Clone(p.toolPolicy), ToolPolicyVersion: p.toolPolicyVersion, ID: p.id, Topic: p.topic, Plan: p.plan, State: maps.Clone(p.state), Result: maps.Clone(p.result),
 			Attempts: maps.Clone(p.attempts), Asked: maps.Clone(p.asked)}
 		for ref, item := range p.refs {
 			sp.Refs = append(sp.Refs, savedRef{Ref: ref, Item: item})
@@ -97,8 +99,14 @@ func (d *Desk) snapshotLocked(chatID string, c *deskChat) savedChat {
 // view shows: plans and jobs are driven by the chat's row, and Recover
 // brings the ledger's work states back in line with the plans.
 func (d *Desk) persist(chatID string) {
+	if err := d.persistChecked(chatID); err != nil {
+		d.saveFailed(chatID, err)
+	}
+}
+
+func (d *Desk) persistChecked(chatID string) error {
 	if d.r.agent == nil {
-		return
+		return nil
 	}
 	d.saveMu.Lock()
 	defer d.saveMu.Unlock()
@@ -107,7 +115,7 @@ func (d *Desk) persist(chatID string) {
 	c := d.chats[chatID]
 	if c == nil {
 		d.mu.Unlock()
-		return
+		return nil
 	}
 	s := d.snapshotLocked(chatID, c)
 	d.mu.Unlock()
@@ -118,19 +126,20 @@ func (d *Desk) persist(chatID string) {
 			b, err := json.Marshal(s)
 			if err != nil {
 				d.logger.Warn("chatrunner: desk state", "conversation", chatID, "error", err.Error())
-				return
+				return err
 			}
 			raw = string(b)
 		}
 		if raw != c.saved {
 			if err := d.write(ctx, chatID, raw); err != nil {
 				d.saveFailed(chatID, err)
-				return
+				return err
 			}
 			c.saved = raw
 		}
 	}
 	d.persistLedger(ctx)
+	return nil
 }
 
 func (d *Desk) write(ctx context.Context, chatID, raw string) error {
@@ -269,7 +278,7 @@ func (d *Desk) restore(naniteID string, s savedChat, raw string) {
 	}
 	c.expireSuggestions(time.Now())
 	for _, sp := range s.Plans {
-		p := &planRun{id: sp.ID, chatID: s.ChatID, topic: sp.Topic, plan: sp.Plan, state: sp.State, result: sp.Result,
+		p := &planRun{toolPolicy: sp.ToolPolicy, toolPolicyVersion: sp.ToolPolicyVersion, id: sp.ID, chatID: s.ChatID, topic: sp.Topic, plan: sp.Plan, state: sp.State, result: sp.Result,
 			attempts: sp.Attempts, asked: sp.Asked, refs: map[desk.Ref]string{}}
 		ensure(&p.state)
 		ensure(&p.result)

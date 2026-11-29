@@ -345,5 +345,12 @@ func (e *Engine) profileSteering(raw []byte) (*Steering, error) {
 
 // TurnContext validates a host's scope before planning or dispatching work.
 func (e *Engine) TurnContext(ctx context.Context, in Input) (context.Context, error) {
+	if in.Tools != nil || ctx.Value(toolPolicyKey{}) != nil {
+		var err error
+		ctx, err = prepareToolPolicy(ctx, &in)
+		if err != nil {
+			return ctx, err
+		}
+	}
 	return e.prepareProfile(ctx, &in)
 }

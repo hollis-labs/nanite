@@ -241,6 +241,65 @@ filters and tool calls still pass through normal permissions and input
 validation. `tool_describe` is reserved and only offered when there are
 deferred tools.
 
+## Per-turn tool policies
+
+`a.Capabilities().ToolPolicy` is true in v0.19.0. Pass an optional policy
+with a turn to restrict exact tool names across builtins, host tools, MCP,
+authored packages, history and background tools:
+
+```go
+run, err := conversation.Send(ctx, agent.Input{
+    Text: "Review the change.",
+    Tools: &agent.ToolPolicy{
+        ID: "context-review", Revision: "19", Restricted: true,
+        Allow: []string{"read_file", "search_files"},
+        Floor: []string{"card_ask", "card_show", "card_update", "cite_resolve"},
+    },
+})
+```
+
+`Restricted: false` ignores `Allow`; `Restricted: true` with an empty list
+allows only the floor. Names are exact, not globs. Nanite always adds
+`ask_user`, `return_result` and synthetic `tool_describe` to the policy
+floor; discovery exists only when an allowed deferred tool exists. Floors
+do not add missing tools or bypass builtin/variant availability or the
+approval gate. The model sees only allowed tools, and a hallucinated
+forbidden call emits `agent.ToolDenied` with snapshot ID and revision before
+authorization or execution. Existing permission checks still apply to every
+available tool. Policies are bounded to 64 KiB and 4096 total names.
+
+Nanite copies the policy before admitting a turn. Mutating the caller's
+slices or replacing host tools cannot change an active turn. A child inherits
+the parent's admitted snapshot and variant narrowing; a child-supplied
+policy can only narrow it. New root sends with nil `Tools` are unrestricted.
+`Conversation.Dispatch(ctx, starts, policy)` accepts an optional policy;
+nil inherits the conversation's last root turn. `agent.ToolPolicyFromContext`
+returns a detached copy admitted through `Agent.TurnContext` for hosts that
+persist scheduled work.
+
+For chatrunner, set `Options.TurnTools` to
+`func(context.Context, chat.Turn) (*agent.ToolPolicy, error)`. It runs before
+user, auto, errand, notice and mailbox turns, desk intake and host dispatch.
+An error refuses admission before model/job work or mailbox acknowledgement.
+A policy passed to `Runner.Dispatch(ctx, chatID, starts, policy)` intersects
+the hook result. Both Dispatch methods retain ordinary old call syntax but
+have a new variadic signature for method-value/interface users.
+
+The policy is stored with the initial user message as versioned JSON and a
+digest. SQLite migrates automatically. Resume does not call the current
+hook: it restores the stored snapshot, including a legacy unrestricted
+selection. Missing, corrupt or unknown-version new snapshots refuse resume
+with `agent.ErrToolPolicyUnreadable`; discard remains available. Do not
+downgrade a data directory containing restricted turns to a runtime that
+predates ToolPolicy support.
+
+Background job specs and child journals retain the spawn policy. Engine
+recovery marks interrupted jobs lost; it does not automatically resume them.
+The chatrunner desk separately restores its plans and retries stopped steps
+as new jobs. Plans persist their policy before dispatch, and retries intersect
+that original boundary with the current hook policy, so loosening settings
+cannot widen restored work. A policy change applies to newly admitted work.
+
 ## Choosing the built-in tools
 
 The application decides what its embedded agent can do. An agent whose

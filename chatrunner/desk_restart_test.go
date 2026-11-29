@@ -42,9 +42,9 @@ func newRestartHost(t *testing.T) *restartHost {
 }
 
 // open starts a runner process on the directory.
-func (h *restartHost) open(t *testing.T, b *brain, d chatrunner.DeskOptions) *chatrunner.Runner {
+func (h *restartHost) open(t *testing.T, b *brain, d chatrunner.DeskOptions, tweaks ...func(*chatrunner.Options)) *chatrunner.Runner {
 	t.Helper()
-	r, err := chatrunner.Open(t.Context(), chatrunner.Options{
+	opts := chatrunner.Options{
 		Agent: agent.Options{Dir: h.dir, Provider: b, GlobalSkillsDir: "-", Builtins: []agent.BuiltinGroup{agent.BuiltinSubtasks, agent.BuiltinBackground}},
 		Observe: func(_ context.Context, _ string, _ chat.Turn, run chat.Run) error {
 			for ev, err := range run.Events() {
@@ -64,7 +64,11 @@ func (h *restartHost) open(t *testing.T, b *brain, d chatrunner.DeskOptions) *ch
 			return nil
 		},
 		Desk: &d,
-	})
+	}
+	for _, tweak := range tweaks {
+		tweak(&opts)
+	}
+	r, err := chatrunner.Open(t.Context(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,4 +448,41 @@ func TestDeskLeavesNewerStateAlone(t *testing.T) {
 			t.Fatalf("the newer state was overwritten: %v", v)
 		}
 	})
+}
+
+func TestToolPolicyDeskRestartKeepsSpawnRestriction(t *testing.T) {
+	h := newRestartHost(t)
+	plan := desk.Plan{Confidence: 0.95, Items: []desk.PlanItem{{ID: "a", Kind: desk.KindResearch, Goal: "slow:alpha-result"}, {ID: "b", Kind: desk.KindResearch, Goal: "slow:beta-result"}}}
+	opts := chatrunner.DeskOptions{Intake: desk.Intake{Mode: desk.IntakeAuto, Planner: fixedPlanner{plan}}, Policy: mergePolicy(10 * time.Millisecond)}
+	restricted := func(o *chatrunner.Options) {
+		o.TurnTools = func(context.Context, chat.Turn) (*agent.ToolPolicy, error) {
+			return &agent.ToolPolicy{ID: "spawn", Restricted: true, Allow: []string{"subtask", "background_status"}}, nil
+		}
+	}
+	first := h.open(t, &brain{hang: true}, opts, restricted)
+	turn(t, first, twoSteps)
+	waitFor(t, "job running", func() bool {
+		st := workStates(first)
+		return len(st) == 2 && st[0] == desk.WorkRunning && st[1] == desk.WorkRunning
+	})
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := &brain{}
+	h.open(t, b, opts, func(o *chatrunner.Options) {
+		o.TurnTools = func(context.Context, chat.Turn) (*agent.ToolPolicy, error) { return &agent.ToolPolicy{}, nil }
+	})
+	h.waitNotices(t, "restricted restart result", "alpha-result", "beta-result")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.requests) == 0 {
+		t.Fatal("job did not restart")
+	}
+	for _, req := range b.requests {
+		for _, tool := range req.Tools {
+			if tool.Name != "return_result" && tool.Name != "ask_user" && tool.Name != "background_status" && tool.Name != "subtask" {
+				t.Fatalf("restarted child widened spawn policy: %s", tool.Name)
+			}
+		}
+	}
 }

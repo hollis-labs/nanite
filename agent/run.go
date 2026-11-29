@@ -110,3 +110,6 @@ type AutoApproved = events.AutoApproved
 
 // BudgetWarning reports the first 80% crossing of a UTC-day token cap.
 type BudgetWarning = events.BudgetWarning
+
+// ToolDenied reports a policy rejection before permission checks or execution.
+type ToolDenied = events.ToolDenied

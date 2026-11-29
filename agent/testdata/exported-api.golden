@@ -3,6 +3,7 @@ type Agent struct
   (*Agent) AuthDecided(id string, status string)
   (*Agent) AuthRequest(ctx context.Context, id string) (AuthWaiting, error)
   (*Agent) BlockedConversations(ctx context.Context) ([]string, error)
+  (*Agent) Capabilities() Capabilities
   (*Agent) Close() error
   (*Agent) Complete(ctx context.Context, use string, system string, prompt string, maxTokens int) (string, error)
   (*Agent) Conversation(ctx context.Context, id string) (*Conversation, error)
@@ -57,6 +58,8 @@ const BuiltinShell github.com/hollis-labs/nanite/internal/tools.BuiltinGroup
 const BuiltinSkills github.com/hollis-labs/nanite/internal/tools.BuiltinGroup
 const BuiltinSubtasks github.com/hollis-labs/nanite/internal/tools.BuiltinGroup
 const BuiltinTools github.com/hollis-labs/nanite/internal/tools.BuiltinGroup
+type Capabilities struct
+  field ToolPolicy bool
 type Compacted = github.com/hollis-labs/nanite/internal/events.Compacted struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
   field Before int
@@ -74,7 +77,7 @@ type Conversation struct
   (*Conversation) AcceptSuggestion(ctx context.Context, suggestion SteerVerdict, view string) error
   (*Conversation) CheckIntegrity(ctx context.Context) (IntegrityReport, error)
   (*Conversation) Discard(ctx context.Context) error
-  (*Conversation) Dispatch(ctx context.Context, starts []DispatchStart) (*Run, error)
+  (*Conversation) Dispatch(ctx context.Context, starts []DispatchStart, policies ...*ToolPolicy) (*Run, error)
   (*Conversation) History(ctx context.Context) ([]Message, error)
   (*Conversation) HistoryMessages(ctx context.Context, from int, to int) (string, error)
   (*Conversation) HostState(ctx context.Context, key string) (string, error)
@@ -129,6 +132,7 @@ var ErrNoSteering error
 var ErrNoWarden error
 var ErrReenroll error
 var ErrStopped error
+var ErrToolPolicyUnreadable error
 func ErrandSource(module string) (string, error)
 type Event = github.com/hollis-labs/nanite/internal/events.Event interface
 type EventMeta = github.com/hollis-labs/nanite/internal/events.EventMeta struct
@@ -157,6 +161,7 @@ type Info struct
   field Dir string
   field Definition github.com/hollis-labs/libs/agent/agentdir.Snapshot
 type Input = github.com/hollis-labs/nanite/internal/engine.Input struct
+  field Tools *github.com/hollis-labs/nanite/internal/toolpolicy.Policy
   field AgentDir string
   field Headers map[string]string
   field Text string
@@ -203,6 +208,8 @@ type IntegritySeverity = github.com/hollis-labs/nanite/internal/integrity.Severi
 const IntegrityUnsafe github.com/hollis-labs/nanite/internal/integrity.Severity
 const IntegrityWarning github.com/hollis-labs/nanite/internal/integrity.Severity
 type InterruptedTurn = github.com/hollis-labs/nanite/internal/store.InterruptedTurn struct
+  field ToolPolicy []byte
+  field ToolPolicyVersion int
   field ID string
   field UserMessageID string
   field AgentDir string
@@ -545,6 +552,23 @@ type ToolCallStarted = github.com/hollis-labs/nanite/internal/events.ToolCallSta
   field CallID string
   field Name string
   field Input encoding/json.RawMessage
+type ToolDenied = github.com/hollis-labs/nanite/internal/events.ToolDenied struct
+  field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
+  field CallID string
+  field Name string
+  field PolicyID string
+  field Revision string
+  field Enforcement string
+type ToolPolicy = github.com/hollis-labs/nanite/internal/toolpolicy.Policy struct
+  field ID string
+  field Revision string
+  field Restricted bool
+  field Allow []string
+  field Floor []string
+  (ToolPolicy) Allows(name string) bool
+  (ToolPolicy) Copy() github.com/hollis-labs/nanite/internal/toolpolicy.Policy
+  (ToolPolicy) Validate() error
+func ToolPolicyFromContext(ctx context.Context) *ToolPolicy
 type ToolResult = github.com/hollis-labs/nanite/internal/tools.Result struct
   field Text string
   field IsError bool

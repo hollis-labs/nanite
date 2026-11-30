@@ -50,3 +50,15 @@ jobs:
         run: for d in agents/*/; do go run ./cmd/nanite validate "$d"; done
       - name: public hygiene (tree and history)
         run: go run github.com/hollis-labs/substrate/cmd/substrate scan-public --ref HEAD
+  test-macos:
+    # Hosted macOS runner (free for this public repo): the Linux job only cross-compiles darwin.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: go test -race -count=1 ./...
+      - name: registryagent lock is stable under repetition
+        run: go test -race -run TestConcurrentMaterializersPublishOnce -count=50 ./registryagent/

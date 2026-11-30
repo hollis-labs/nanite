@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -382,8 +383,25 @@ func writeMarkdown(root *os.Root, path string, front any, body string) error {
 	return root.WriteFile(path, []byte("---\n"+string(raw)+"\n---\n"+body+"\n"), 0600)
 }
 
+// openLockFile creates or opens the lock file. On darwin, concurrent O_CREATE opens of the same
+// new name can fail spuriously with ENOENT even though the parent exists and is held by root, so
+// that error is retried briefly. A parent that is really gone keeps failing and is reported.
+func openLockFile(ctx context.Context, root *os.Root, name string) (*os.File, error) {
+	const attempts = 100
+	for i := 1; ; i++ {
+		f, err := root.OpenFile(name, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+		if err == nil || !errors.Is(err, fs.ErrNotExist) || i >= attempts {
+			return f, err
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func lock(ctx context.Context, root *os.Root, name string) (*os.File, error) {
-	f, err := root.OpenFile(name, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	f, err := openLockFile(ctx, root, name)
 	if err != nil {
 		return nil, err
 	}

@@ -52,7 +52,7 @@ jobs:
         run: go run github.com/hollis-labs/substrate/cmd/substrate scan-public --ref HEAD
   test-macos:
     # Hosted macOS runner (free for this public repo): the Linux job only cross-compiles darwin.
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

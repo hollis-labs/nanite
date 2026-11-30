@@ -109,7 +109,9 @@ func TestDeliberateModeSteersTheTurn(t *testing.T) {
 	if got.Mode != "focus" || got.ModeSource != steer.SourceDeliberate || !slices.Equal(got.Fired, []string{"hush"}) || !slices.Equal(got.Slots, []string{"notes", "mail"}) {
 		t.Fatalf("with the mode: %+v", got)
 	}
-	if !strings.Contains(systemText(p.requests[1]), "Mode: focus. Be brief.") {
+	// steer v0.2.0 Resolve appends the app layer's instructions to the shipped
+	// focus text; v0.1.0 let the app layer replace it.
+	if !strings.Contains(systemText(p.requests[1]), "Mode: focus. The owner is concentrating. Keep replies short and do not raise new topics unless asked.\n\nBe brief.") {
 		t.Fatalf("mode instructions not in the system blocks:\n%s", systemText(p.requests[1]))
 	}
 	user := lastUserText(p.requests[1])

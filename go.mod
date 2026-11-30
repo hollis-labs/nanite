@@ -5,12 +5,12 @@ go 1.26.11
 require (
 	github.com/google/go-cmp v0.7.0
 	github.com/hollis-labs/libs/agent/agentdir v0.6.0
-	github.com/hollis-labs/libs/agent/chat v0.1.0
-	github.com/hollis-labs/libs/agent/steer v0.1.0
+	github.com/hollis-labs/libs/agent/chat v0.2.0
+	github.com/hollis-labs/libs/agent/steer v0.2.0
 	github.com/hollis-labs/libs/agent/trace v0.2.0
 	github.com/hollis-labs/libs/security/policy v0.1.0
-	github.com/hollis-labs/libs/ui/ui-go v0.4.0
-	github.com/hollis-labs/substrate v0.1.1-0.20261121043943-b123217072c4
+	github.com/hollis-labs/libs/ui/ui-go v0.5.0
+	github.com/hollis-labs/substrate v0.1.1-0.20261130200758-147f32dc0b5f
 	github.com/spf13/cobra v1.10.2
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
@@ -77,7 +77,7 @@ require (
 	github.com/hollis-labs/libs/core/store v0.1.0
 	github.com/hollis-labs/libs/core/util v0.11.1
 	github.com/hollis-labs/libs/harness/core v0.17.1-0.20261119210534-e787671699c2
-	github.com/hollis-labs/libs/mcp/plugin-mcp v0.6.0
+	github.com/hollis-labs/libs/mcp/plugin-mcp v0.10.0
 	github.com/hollis-labs/libs/mesh/core v0.11.0
 	github.com/hollis-labs/libs/security/redact v0.2.0
 	github.com/hollis-labs/libs/security/secrets v0.1.0

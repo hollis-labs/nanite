@@ -274,6 +274,16 @@ func TestHoldParksWhenTheDiscardCannotBeWritten(t *testing.T) {
 	if chats, err := w.runner.InterruptedChats(t.Context()); err != nil || len(chats) != 0 {
 		t.Fatalf("the old conversation's turn is still listed: %v, %v", chats, err)
 	}
+	// The reset announces itself as a run on the chat, then ends it with a
+	// separate run.finish; a message sent before that terminal event is
+	// refused as busy, so wait for it.
+	var resetRun string
+	w.until(t, "the reset activity", func(ev chatstream.Event) bool {
+		if ev.Verb == chatstream.VerbActivity && ev.Kind == chatrunner.ActivityChatReset {
+			resetRun = ev.RunID
+		}
+		return resetRun != "" && ev.RunID == resetRun && ev.IsTerminal()
+	})
 	if _, err := w.svc.Submit(t.Context(), w.conv, chat.Turn{Text: "after the reset"}); err != nil {
 		t.Fatal(err)
 	}

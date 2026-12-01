@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.20.0
+
+Nanite moves to the libs agent modules Surface uses, which changes how standalone Nanite builds
+its mode prompts. Embedded agents in Surface apps already behaved this way, since Surface
+requires steer v0.2.0. Plus two test and macOS fixes.
+
+- **Behaviour change: steer v0.2.0 layers modes by adding, not replacing.** `libs/agent/steer`
+  and `libs/agent/chat` move from v0.1.0 to v0.2.0. In steer v0.2.0, `Registry.Resolve` unions
+  lists across layers and appends an app layer's mode instructions to the shipped mode text;
+  v0.1.0 let the app layer replace them. Standalone Nanite's mode prompts change accordingly. For
+  example, the `focus` mode with app instructions `Be brief.` used to give
+  `Mode: focus. Be brief.` and now gives `Mode: focus. The owner is concentrating. Keep replies
+  short and do not raise new topics unless asked.`, a blank line, then `Be brief.`
+- Dependency pins follow substrate main (147f32dc), whose BOM carries the v0.2.0 agent modules:
+  `libs/ui/ui-go` v0.4.0 → v0.5.0 and `libs/mcp/plugin-mcp` v0.6.0 → v0.10.0. The Go API is
+  unchanged (#111).
+- macOS: concurrent registry-agent materializers no longer fail with a spurious
+  `no such file or directory` when opening the materialize lock; the open retries briefly.
+  CI now also runs the tests on macOS (#109, fixes #102).
+- A chatrunner test no longer flakes on the asynchronous `chat.reset` run (#110).
+
 ## 0.19.0
 
 - Upgrade the OpenTelemetry SDK to v1.47.0 for GO-2026-6974.

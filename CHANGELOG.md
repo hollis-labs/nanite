@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **`nanite acp`: Nanite as an ACP agent.** Serves the Agent Client Protocol (v1) on stdio with
+  `github.com/hollis-labs/libs/agent/acp`. Each session is a chat conversation on `chatrunner`;
+  the session id is a ULID that names its state as `--session-id` does. session/new takes `cwd`
+  and `mcpServers`. session/load replays the transcript, and session/resume replays it when the
+  client sends `replayFrom` (advertised). Permission requests follow the agent's own rules and
+  mode. See [docs/acp.md](docs/acp.md).
+- Requires `github.com/hollis-labs/libs/agent/chat` v0.4.0 (was v0.2.0), which `agent/acp` needs.
+
 ## 0.20.0
 
 Nanite moves to the libs agent modules Surface uses, which changes how standalone Nanite builds

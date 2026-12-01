@@ -28,6 +28,7 @@ jobs:
           - { name: FuzzUnpack, pkg: ./toolregistry/ }
           - { name: FuzzValidate, pkg: ./registryagent/ }
           - { name: FuzzMaterializeProfile, pkg: ./registryagent/ }
+          - { name: FuzzInbound, pkg: ./internal/acpagent/ }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

@@ -18,7 +18,9 @@ import (
 // After the structured rules, checkV1 applies v1's check to the raw command
 // exactly as v1 did: the trimmed, lower-cased text must not contain any of
 // v1's patterns. So every command v1 blocked is still blocked, except where
-// every v1 match lies entirely inside text that provably never runs. That
+// the command lies in the conservative subset (inSubset) and every v1 match
+// lies entirely inside text that provably never runs. The structured rules
+// only add blocks; nothing they find excuses a v1 match. That
 // exemption is narrow and positive (textOnlySpans). A match is excused only
 // when it lies inside one of:
 //   - a single argument word, heredoc body or herestring of a text command
@@ -114,7 +116,11 @@ func checkV1(command string, file *syntax.File) *verdict {
 			}
 			start, end := i+j, i+j+len(pat)
 			if !computed {
-				spans, computed = textOnlySpans(file, command), true
+				// Outside the conservative subset v1's raw check decides.
+				if inSubset(command) {
+					spans = textOnlySpans(file, command)
+				}
+				computed = true
 			}
 			if !covered(spans, base+from[start], base+to[end-1]) {
 				return &verdict{reason: p.reason, where: v1TextMatch + strconv.Quote(p.pattern)}
@@ -123,6 +129,49 @@ func checkV1(command string, file *syntax.File) *verdict {
 		}
 	}
 	return nil
+}
+
+// inSubset reports whether command lies in the conservative subset where a v1
+// match may be excused at all. Every review round found another place where
+// the parser (mvdan.cc/sh) and Bash read multi-line or escaped input
+// differently (heredoc ends, line continuations, a comment ending in a
+// backslash), so outside a subset where they cannot disagree v1's raw check
+// decides, exactly as v1 did. It is a plain byte scan of the raw text, so no
+// parser mismatch can affect it. The subset is a command with:
+//   - one line: no newline or carriage return, and no other control
+//     character but a tab (the parser reads \v and \f as blanks);
+//   - no backslash;
+//   - no # outside quotes. Inside double quotes a $( ), ${ }, $[ ] or
+//     backquote nests new quotes, so with any of those (or a backquote
+//     anywhere) in the command any # fails;
+//   - no heredoc or herestring: no << anywhere;
+//   - no $'...' or $"..." quoting: no $ followed by a quote anywhere;
+//   - balanced single and double quotes.
+func inSubset(command string) bool {
+	if strings.Contains(command, "<<") || strings.Contains(command, "$'") || strings.Contains(command, `$"`) {
+		return false
+	}
+	nesting := strings.Contains(command, "`") || strings.Contains(command, "$(") ||
+		strings.Contains(command, "${") || strings.Contains(command, "$[")
+	var quote byte // 0, '\'' or '"'
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		switch {
+		case c == '\\' || c < 0x20 && c != '\t' || c == 0x7f:
+			return false
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else if c == '#' && nesting {
+				return false
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '#':
+			return false
+		}
+	}
+	return quote == 0
 }
 
 // lowerWithOffsets lower-cases s as strings.ToLower does and maps each byte

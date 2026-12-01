@@ -42,6 +42,10 @@ import (
 //
 // v1 compatibility: after the structured rules, v1's own check runs on the
 // raw command text, exactly as v1 ran it (checkV1, denylist_v1.go). A v1
+// match can be excused only when the whole command is in a conservative
+// subset (one line, no backslash, no # outside quotes, no heredoc or
+// herestring, no $'...' or $"...", balanced quotes; inSubset), found by a byte
+// scan independent of the parser; outside it v1's verdict stands. Inside it a
 // match is excused only when it lies entirely in text that provably never
 // runs: an argument, heredoc or herestring of a text command (echo, grep,
 // cat, ...) or a git commit message, whose output is not consumed. So no
@@ -294,6 +298,14 @@ func parseScript(src string, depth int) (*syntax.File, *verdict) {
 	if strings.Contains(src, "\\\r") {
 		return nil, &verdict{reason: "command could not be parsed", where: "backslash before a carriage return", parse: true}
 	}
+	// Bash ends a comment at the newline, and a backslash in it does nothing;
+	// the parser reads a comment's trailing backslash-newline as a line
+	// continuation, so `echo x # \` + "\n" + `reboot` reads as echo x reboot
+	// (review round 8). Rather than find comments (syntax.Walk skips some), a
+	// line that holds a # and ends in a backslash fails closed.
+	if commentContinued(src) {
+		return nil, &verdict{reason: "command could not be parsed", where: "line with # ends in a backslash", parse: true}
+	}
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash), syntax.KeepComments(true)).Parse(strings.NewReader(src), "")
 	if err != nil {
 		return nil, &verdict{reason: "command could not be parsed", where: clip(err.Error()), parse: true}
@@ -405,6 +417,17 @@ func misreadComment(file *syntax.File, src string) (syntax.Pos, bool) {
 		}
 	}
 	return syntax.Pos{}, false
+}
+
+// commentContinued reports a line of src, before a newline, that holds a #
+// and ends in a backslash.
+func commentContinued(src string) bool {
+	for line := range strings.Lines(src) {
+		if strings.HasSuffix(line, "\\\n") && strings.Contains(line, "#") {
+			return true
+		}
+	}
+	return false
 }
 
 // continuation reports whether s ends in an unescaped backslash.

@@ -122,6 +122,12 @@ type execution struct {
 	// returned is set once this child has called return_result; the turn
 	// ends after that step.
 	returned atomic.Bool
+	// mode is the turn's permission mode, which hooks are told.
+	mode string
+	// hooks records the hooks the turn ran, for its trace; stopHookActive
+	// is set once a Stop or SubagentStop hook kept the turn going.
+	hooks          *hookLog
+	stopHookActive bool
 }
 
 // canSpawn reports whether this conversation may run subtask: a root chat
@@ -171,6 +177,7 @@ func (e *Engine) execute(ctx context.Context, r *Run, info store.Conversation, i
 			err = errors.New(clean)
 		}
 	}
+	tr.rec.HooksRun = e.hooksRun(&tr.hooks)
 	// Writing the record must never keep the run from finishing.
 	_ = e.panics.Call("trace", func() error { e.writeTrace(ctx, tr.rec, tr.x, result, err); return nil }, panics.With("conversation", info.ID), panics.With("run", r.id))
 	endSpan()
@@ -195,8 +202,9 @@ func (e *Engine) release(id string, r *Run, finish func()) {
 // turnTrace is what a turn contributes to its trace record: the record so far
 // and, once built, the execution with its tool calls and compactions.
 type turnTrace struct {
-	rec trace.Turn
-	x   *execution
+	rec   trace.Turn
+	x     *execution
+	hooks hookLog
 }
 
 func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, input Input, state slots.Snapshot, prev map[string]string, hostTools []tools.Tool, hostSkills []skills.Skill, interrupted *store.InterruptedTurn, tr *turnTrace) (_ events.Result, retErr error) {
@@ -393,7 +401,8 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	e.warnCuts(ctx, info.ID, assembled.Report)
 	x := &execution{toolPolicy: policyFrom(ctx), engine: e, run: r, info: info, definition: def, provider: model, assembled: assembled, policy: pdp, loop: loopdetect.New(),
 		summaryProvider: summaryProvider, summaryModel: summaryModel,
-		variants: variants, variant: variant, chain: chain, depth: depth, root: root, lineage: lineage, source: input.Source, toolPkgs: toolPkgs}
+		variants: variants, variant: variant, chain: chain, depth: depth, root: root, lineage: lineage, source: input.Source, toolPkgs: toolPkgs,
+		mode: pdp.Mode(), hooks: &tr.hooks}
 	if depth > 0 {
 		// The title's goal was scrubbed when the child was created.
 		x.origin = &permission.SubtaskOrigin{ChildID: info.ID, Variant: variant.Name, Goal: strings.TrimPrefix(info.Title, subtaskTitlePrefix),
@@ -452,6 +461,13 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		x.addMessage(m)
 	}
 
+	// Hooks before the turn's message: a refusal stores nothing.
+	var hookContext string
+	if interrupted == nil && e.cfg.Hooks.Configured() {
+		if hookContext, err = x.startHooks(ctx, input.Text, summary != "" || len(history) > 0); err != nil {
+			return events.Result{}, err
+		}
+	}
 	now := time.Now().UTC()
 	record := store.Turn{ToolPolicy: toolpolicy.Encode(x.spawnPolicy), ToolPolicyVersion: 1, ID: r.id, UserMessageID: store.NewID(now), AgentDir: input.AgentDir, Headers: input.Headers}
 	if interrupted != nil {
@@ -473,6 +489,10 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		// Slots placed in the turn go in front of what was said, stored with
 		// it: the conversation then remembers the context each message came
 		// with, and the system blocks stay the same.
+		if hookContext != "" {
+			// After what was said: a subtask's message still starts with its goal.
+			message.Blocks = append(message.Blocks, llmtypes.ContentBlock{Type: "text", Text: e.scrub.Text(hookContext)})
+		}
 		if block, ok := e.turnContext(assembled); ok {
 			message.Blocks = append([]llmtypes.ContentBlock{block}, message.Blocks...)
 		}
@@ -684,6 +704,13 @@ func (x *execution) generate(ctx context.Context) error {
 			if x.result.StopReason == llmtypes.StopReasonToolUse {
 				x.result.StopReason = llmtypes.StopReasonEndTurn
 			}
+			more, err := x.stopHooks(ctx, got.text)
+			if runErr = err; err != nil {
+				return runloop.Terminate
+			}
+			if more {
+				return runloop.Continue
+			}
 			return runloop.Finish
 		}
 		if runErr = x.callTools(ctx, got.calls); runErr != nil {
@@ -827,6 +854,9 @@ func (x *execution) compact(ctx context.Context, force bool) (retErr error) {
 			}
 			return events.Compacted{EventMeta: meta, Before: before, After: after, RequestBefore: requestBefore, RequestAfter: x.requestTokens(window, after)}
 		})
+		if failure == nil {
+			x.postCompact(context.WithoutCancel(ctx), recorded)
+		}
 		if failure == nil && x.depth == 0 {
 			// Steering hears of it, so an event reflex can run (saving
 			// state, say).
@@ -840,6 +870,9 @@ func (x *execution) compact(ctx context.Context, force bool) (retErr error) {
 	prompt := x.engine.cfg.CompactionPrompt
 	if prompt == "" {
 		prompt = DefaultCompactionPrompt
+	}
+	if extra := strings.TrimSpace(x.preCompact(ctx)); extra != "" {
+		prompt += "\n\nAlso follow these instructions from a hook:\n" + x.engine.scrub.Text(extra)
 	}
 	if err := x.engine.checkDaily(); err != nil {
 		return err

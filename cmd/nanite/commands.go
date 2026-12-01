@@ -207,7 +207,7 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 		var opts agent.Options
 		var base projectConfig
 		if ws != nil {
-			base = projectConfig{settings: ws.project.Settings, mcp: ws.project.MCP, skillDirs: ws.project.SkillDirs}
+			base = ws.projectConfig()
 		}
 		promptGate, closeGate, err := claude.apply(app, dir, cmd.ErrOrStderr(), &opts, base)
 		if err != nil {
@@ -223,6 +223,7 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 		a, err := openAgent(cmd, app, dir, gate, sink, func(o *agent.Options) {
 			o.Model, o.PermissionMode, o.MCPServers, o.StrictMCP = opts.Model, opts.PermissionMode, opts.MCPServers, opts.StrictMCP
 			o.Instructions, o.PermissionRules, o.AddDirs, o.AddSkillDirs = opts.Instructions, opts.PermissionRules, opts.AddDirs, opts.AddSkillDirs
+			o.Hooks = opts.Hooks
 			if ws != nil {
 				ws.options(o)
 			}

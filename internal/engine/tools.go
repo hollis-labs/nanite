@@ -11,6 +11,7 @@ import (
 
 	"github.com/hollis-labs/libs/agent/trace"
 	"github.com/hollis-labs/libs/core/panics"
+	hooks "github.com/hollis-labs/libs/harness/core/interception/hooks"
 
 	"github.com/hollis-labs/libs/agent/core/loopdetect"
 	"github.com/hollis-labs/libs/agent/core/toolresult"
@@ -18,6 +19,7 @@ import (
 	"github.com/hollis-labs/libs/llm/core/llmtypes"
 	"github.com/hollis-labs/libs/security/policy"
 	"github.com/hollis-labs/nanite/internal/events"
+	"github.com/hollis-labs/nanite/internal/hookengine"
 	"github.com/hollis-labs/nanite/internal/mcpclient"
 	"github.com/hollis-labs/nanite/internal/permission"
 	"github.com/hollis-labs/nanite/internal/recover"
@@ -118,7 +120,14 @@ func (x *execution) prepareTools(host, mcp []tools.Tool, skillCatalog skills.Cat
 
 // authorize decides a call. asked reports that the decision came from the
 // approval gate or an earlier approval in this conversation, not a rule.
-func (x *execution) authorize(ctx context.Context, t tools.Tool, call llmtypes.ToolUseBlock, raw json.RawMessage) (_ permission.PermissionDecision, asked bool) {
+//
+// hook is the PreToolUse hooks' decision, which can only tighten the rules
+// or answer an ask they leave open: a rule's deny stands whatever the hook
+// says; a hook's allow skips an ask the rules would put; a hook's ask puts
+// the call to the approval gate even where the rules (or yolo mode) allow
+// it, and is never answered by auto-approval, an earlier grant or a
+// PermissionRequest hook's allow.
+func (x *execution) authorize(ctx context.Context, t tools.Tool, call llmtypes.ToolUseBlock, raw json.RawMessage, hook hookengine.Outcome) (_ permission.PermissionDecision, asked bool) {
 	principal := "urn:nanite:agent:" + url.PathEscape(x.definition.Snapshot.Definition.DefinitionID)
 	req := permission.PermissionRequest{ID: call.ID, ConversationID: x.info.ID, TurnID: x.run.id, Tool: t.Name,
 		Input: x.engine.scrub.Bytes(raw), ReadOnly: t.ReadOnly, Destructive: t.Destructive}
@@ -137,6 +146,17 @@ func (x *execution) authorize(ctx context.Context, t tools.Tool, call llmtypes.T
 		effect, err = permission.Evaluate(ctx, x.engine.cfg.Logger, x.engine.cfg.PDP, x.policy, principal, role, evalReq, call.Input, extra)
 		return err
 	}, panics.With("conversation", x.info.ID), panics.With("call", call.ID))
+	hookAsk := false
+	if err == nil {
+		switch {
+		case effect.Effect == policy.Deny:
+		case hook.Decision == hooks.DecisionAsk:
+			hookAsk = true
+			effect = policy.Decision{Effect: policy.Ask, Reason: "a hook asks for approval: " + firstNonEmpty(hook.Reason, "no reason given")}
+		case hook.Decision == hooks.DecisionAllow && effect.Effect == policy.Ask:
+			effect = policy.Decision{Effect: policy.Allow, Reason: "allowed by hook: " + firstNonEmpty(hook.Reason, "no reason given")}
+		}
+	}
 	decision := permission.PermissionDecision{Allow: effect.Effect == policy.Allow && err == nil, Reason: effect.Reason}
 	if ref, ok := panics.Ref(err); ok {
 		decision.Reason = "permission check failed (ref " + ref + ")"
@@ -146,10 +166,13 @@ func (x *execution) authorize(ctx context.Context, t tools.Tool, call llmtypes.T
 		// A conversation-scope allow covers the conversation it was given on
 		// and the subtasks under it: a root's grant reaches its children, a
 		// subtask's never reaches its parent or siblings.
-		if x.engine.cfg.AutoApprove {
+		var answered bool
+		if x.engine.cfg.AutoApprove && !hookAsk {
 			decision = x.autoApprove(ctx, req)
-		} else if x.granted(x.grantKey(t.Name)) {
+		} else if !hookAsk && x.granted(x.grantKey(t.Name)) {
 			decision = permission.PermissionDecision{Allow: true, Scope: permission.ScopeConversation, Reason: "conversation approval"}
+		} else if decision, answered = x.permissionHooks(ctx, t, call, effect.Reason, hookAsk); answered {
+			// A PermissionRequest hook answered; the person is not asked.
 		} else {
 			req.Reason = x.engine.scrub.Text(effect.Reason)
 			if note := x.approvalNote(t.Name); note != "" {
@@ -173,6 +196,11 @@ func (x *execution) authorize(ctx context.Context, t tools.Tool, call llmtypes.T
 					}
 					decision = x.decide(ctx, gateReq)
 				}
+			}
+			if hookAsk && decision.Allow && decision.Scope != permission.ScopeOnce {
+				// A hook asked about this call: the answer is for it alone,
+				// so it cannot let later calls past the hook's ask.
+				decision.Scope = permission.ScopeOnce
 			}
 			if decision.Allow && decision.Scope == permission.ScopeConversation {
 				x.engine.grant(x.info.ID, x.grantKey(t.Name))
@@ -200,6 +228,8 @@ func (x *execution) callTools(ctx context.Context, calls []llmtypes.ToolUseBlock
 	args := make([]json.RawMessage, len(calls))
 	// traced records each call for the turn's trace, in model order.
 	traced := make([]trace.ToolCall, len(calls))
+	// notes are what PreToolUse hooks add to each call's result.
+	notes := make([]string, len(calls))
 	for i, call := range calls {
 		traced[i] = trace.ToolCall{ToolCallID: call.ID, Tool: x.engine.scrub.Text(call.Name), Permission: trace.PermissionNone, ErrorKind: trace.ErrorCancelled}
 	}
@@ -268,7 +298,30 @@ func (x *execution) callTools(ctx context.Context, calls []llmtypes.ToolUseBlock
 		// return_result only hands the result to the engine, so no policy is
 		// asked: nothing may stop a child from ending its subtask.
 		if t.Name != subagent.ReturnToolName {
-			d, asked := x.authorize(ctx, t, call, raw)
+			hook, msg := x.preToolUse(ctx, call), ""
+			notes[i] = x.engine.scrub.Text(hookNote(hook.AdditionalContext))
+			if hook.UpdatedInput != nil && hook.Decision != hooks.DecisionDeny {
+				call, raw, msg = x.rewriteCall(ctx, t, call, hook.UpdatedInput)
+				args[i] = raw
+			}
+			if msg != "" || hook.Decision == hooks.DecisionDeny {
+				traced[i].ErrorKind = trace.ErrorDenied
+				traced[i].Permission = trace.PermissionDeny
+				results[i].Content = firstNonEmpty(msg, "denied by hook: "+x.engine.scrub.Text(firstNonEmpty(hook.Reason, "no reason given")))
+				d := permission.PermissionDecision{Reason: results[i].Content}
+				now := time.Now().UTC()
+				if err := x.journal.RecordPermission(store.NewID(now), now, struct {
+					TurnID, CallID, Tool string
+					Decision             permission.PermissionDecision
+				}{x.run.id, call.ID, t.Name, d}); err != nil {
+					x.engine.cfg.Logger.WarnContext(ctx, "nanite: could not persist a hook's denial", "error", x.engine.scrub.Text(err.Error()))
+				}
+				x.run.emit(ctx, func(meta events.EventMeta) events.Event {
+					return events.PermissionResolved{EventMeta: meta, ID: call.ID, Decision: d}
+				})
+				continue
+			}
+			d, asked := x.authorize(ctx, t, call, raw, hook)
 			traced[i].Permission = tracePermission(d, asked)
 			if !d.Allow {
 				traced[i].ErrorKind = trace.ErrorDenied
@@ -292,6 +345,11 @@ func (x *execution) callTools(ctx context.Context, calls []llmtypes.ToolUseBlock
 		jobs[i] = tooluse.Job{Ready: true, Concurrent: t.ReadOnly || t.Name == subagent.ToolName}
 	}
 	runSegments(jobs, func(seg []tooluse.Job) { x.batch(ctx, seg, calls, args, results, traced) })
+	for i, note := range notes {
+		if note != "" {
+			results[i].Content += "\n\n" + note
+		}
+	}
 	for i, job := range jobs {
 		if job.Ready {
 			continue
@@ -372,6 +430,8 @@ func (x *execution) batch(ctx context.Context, jobs []tooluse.Job, calls []llmty
 		if ctx.Err() != nil {
 			kind = trace.ErrorCancelled
 			result = tools.Result{Text: "cancelled", IsError: true}
+		} else if note := x.postToolUse(ctx, call, args[i], result.Text); note != "" {
+			result.Text += "\n\n" + note
 		}
 		results[i].Content, results[i].IsError = result.Text, result.IsError
 		x.run.emit(ctx, func(meta events.EventMeta) events.Event {

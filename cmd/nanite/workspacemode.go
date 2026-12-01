@@ -161,3 +161,9 @@ func hasFlag(args []string, name string) bool {
 	}
 	return false
 }
+
+// projectConfig is the workspace's configuration files, as the flags see them.
+func (w *wsMode) projectConfig() projectConfig {
+	return projectConfig{settings: w.project.Settings, mcp: w.project.MCP, skillDirs: w.project.SkillDirs,
+		userSettings: filepath.Join(w.home, "settings.json")}
+}

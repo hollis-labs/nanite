@@ -151,7 +151,7 @@ func TestWorkspaceModeLikeClaude(t *testing.T) {
 	writeFile(t, filepath.Join(f.userHome, "AGENTS.md"), "RULE-ABOVE-THE-WALK")
 	writeFile(t, filepath.Join(f.project, "AGENTS.md"), "RULE-PROJECT")
 	writeFile(t, filepath.Join(f.ws, "CLAUDE.md"), "RULE-WS-CLAUDE")
-	writeFile(t, filepath.Join(f.project, ".nanite", "settings.json"), `{"model":"project-model","hooks":{}}`)
+	writeFile(t, filepath.Join(f.project, ".nanite", "settings.json"), `{"model":"project-model","hooks":{},"statusLine":{}}`)
 
 	out, stderr, err := runWS(t, f.ws, "", "-p", "hello", "--output-format", "json", "--append-system-prompt", "RULE-FLAG")
 	if err != nil {
@@ -159,7 +159,7 @@ func TestWorkspaceModeLikeClaude(t *testing.T) {
 	}
 	// The home got its base agent.md (host.yaml was there); the person is told once.
 	if b, _ := os.ReadFile(filepath.Join(f.home, "agent.md")); !strings.Contains(string(b), "You are Nanite") ||
-		!strings.Contains(stderr, "set up "+f.home+" (agent.md)") || !strings.Contains(stderr, "not used: hooks") {
+		!strings.Contains(stderr, "set up "+f.home+" (agent.md)") || !strings.Contains(stderr, "not used: statusLine") {
 		t.Fatalf("home setup: %s", stderr)
 	}
 	var r struct {

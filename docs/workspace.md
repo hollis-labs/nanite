@@ -45,7 +45,7 @@ A directory between `$HOME` and the workspace can hold:
 
 | File | What it sets |
 | --- | --- |
-| `.nanite/settings.json` | `model`, `permissions` (`allow`, `ask`, `deny` in claude's rule syntax, `defaultMode`, `additionalDirectories`) and `env`: the same keys as `--settings` |
+| `.nanite/settings.json` | `model`, `permissions` (`allow`, `ask`, `deny` in claude's rule syntax, `defaultMode`, `additionalDirectories`), `env` and `hooks` ([hooks](hooks.md)): the same keys as `--settings` |
 | `.mcp.json` | MCP servers, in claude's shape |
 | `.nanite/skills/<name>/SKILL.md` | skills |
 

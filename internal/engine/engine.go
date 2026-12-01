@@ -29,6 +29,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/background"
 	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/events"
+	"github.com/hollis-labs/nanite/internal/hookengine"
 	"github.com/hollis-labs/nanite/internal/integrity"
 	"github.com/hollis-labs/nanite/internal/mcpclient"
 	"github.com/hollis-labs/nanite/internal/permission"
@@ -142,6 +143,8 @@ type Config struct {
 	// Steering, when set, runs libs agent/steer before each root turn: the
 	// conversation's mode, work slots, reflexes and classifier.
 	Steering *Steering
+	// Hooks are the agent's resolved hooks (internal/hookengine); nil for none.
+	Hooks *hookengine.Set
 }
 
 type Engine struct {
@@ -227,6 +230,9 @@ type Engine struct {
 	toolJobs chan struct{}
 	// testTurnHook, set only by tests, runs at the start of every turn.
 	testTurnHook func()
+	// hookSessions are the root conversations whose SessionStart hooks
+	// fired, with their permission mode, for SessionEnd. Guarded by mu.
+	hookSessions map[string]string
 }
 
 func New(cfg Config) (*Engine, error) {
@@ -253,6 +259,9 @@ func New(cfg Config) (*Engine, error) {
 		}
 	}
 	guard := newGuard(cfg.Logger, scrub, cfg.PanicReporter)
+	if cfg.Hooks != nil {
+		cfg.Hooks.Logger, cfg.Hooks.Scrub = cfg.Logger, scrub.Text
+	}
 	cfg.ProviderConfig.Panics = guard
 	var mcpAuth *mcpclient.Auth
 	if cfg.Identity != nil {
@@ -704,6 +713,7 @@ func (e *Engine) Close() {
 		<-r.done
 	}
 	e.integrityEvents.Wait()
+	e.endHookSessions()
 	if err := e.mcp.Close(); err != nil {
 		e.cfg.Logger.Warn("MCP connections did not close cleanly")
 	}

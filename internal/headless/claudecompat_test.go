@@ -101,7 +101,7 @@ func TestClaudeModesRulesSettingsAndMCP(t *testing.T) {
 		s.Permissions.DefaultMode != "acceptEdits" || strings.Join(s.Permissions.AdditionalDirectories, ",") != "/srv/data" {
 		t.Fatalf("settings %+v rules %+v", s, rs)
 	}
-	if strings.Join(slices.Sorted(slices.Values(s.Ignored)), ",") != "hooks,sandbox" {
+	if strings.Join(slices.Sorted(slices.Values(s.Ignored)), ",") != "sandbox" {
 		t.Fatalf("ignored %v", s.Ignored)
 	}
 	if s, err := ReadSettings(`{"model":"inline"}`); err != nil || s.Model != "inline" {

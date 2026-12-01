@@ -63,7 +63,7 @@ These take the values `claude -p` takes, so the same argv drives either:
 | `--mcp-config <file or JSON>` | MCP servers in `.mcp.json`'s shape, added over the agent directory's; repeatable |
 | `--strict-mcp-config` | only the `--mcp-config` servers |
 | `--append-system-prompt <text>`, `--append-system-prompt-file <path>` | instructions after the agent's own (the Context slot) |
-| `--settings <file or JSON>` | `permissions.allow` / `ask` / `deny` in claude's rule syntax, `permissions.defaultMode`, `permissions.additionalDirectories`, `env`, `model`. Other keys (hooks, sandbox, ...) are named on stderr and ignored. |
+| `--settings <file or JSON>` | `permissions.allow` / `ask` / `deny` in claude's rule syntax, `permissions.defaultMode`, `permissions.additionalDirectories`, `env`, `model`, `hooks` ([hooks](hooks.md)). Other keys (sandbox, ...) are named on stderr and ignored. |
 | `--add-dir <dir>` | another directory the file tools may use; repeatable |
 | `--plugin-dir <dir>` | the plugin's `skills/` are offered (the agent's own skill of a name wins) |
 | `--permission-prompt-tool mcp__<server>__<tool>` | approvals go to that MCP tool (below) |

@@ -59,6 +59,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+      - name: DIAG start process sampler
+        run: |
+          sysctl hw.ncpu hw.memsize
+          go env GOCACHE GOMODCACHE GOFLAGS GOTOOLCHAIN
+          nohup sh -c 'while :; do echo "=== $(date -u +%T)"; vm_stat | head -12; sysctl vm.swapusage; ps -axo pid,ppid,pcpu,rss,etime,state,command | grep -E "go|nanite|\\.test|compile|link|clang|ld" | grep -v grep | cut -c1-220; sleep 20; done' > "$RUNNER_TEMP/diag.txt" 2>&1 &
       - run: go test -race -count=1 ./...
+      - name: DIAG dump sampler
+        if: always()
+        run: cat "$RUNNER_TEMP/diag.txt"
       - name: registryagent lock is stable under repetition
         run: go test -race -run TestConcurrentMaterializersPublishOnce -count=50 ./registryagent/

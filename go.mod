@@ -11,7 +11,7 @@ require (
 	github.com/hollis-labs/libs/agent/trace v0.2.0
 	github.com/hollis-labs/libs/security/policy v0.1.0
 	github.com/hollis-labs/libs/ui/ui-go v0.5.0
-	github.com/hollis-labs/substrate v0.1.1-0.20261130200758-147f32dc0b5f
+	github.com/hollis-labs/substrate v0.1.1-0.20261201061028-6f985c952f12
 	github.com/spf13/cobra v1.10.2
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0

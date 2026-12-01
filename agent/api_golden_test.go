@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,8 @@ import (
 var updateAPIGolden = flag.Bool("update-agent-api", false, "rewrite the exported agent API snapshot")
 
 func TestAPIGolden(t *testing.T) {
-	cmd := exec.CommandContext(t.Context(), "go", "list", "-export", "-deps", "-json", ".")
+	args := append([]string{"list", "-export", "-deps", "-json"}, testBuildFlags()...)
+	cmd := exec.CommandContext(t.Context(), "go", append(args, ".")...) // #nosec G204 -- go list of this package, with this binary's own build flags.
 	output, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list: %v: %s", err, cmd.Stderr)
@@ -103,4 +105,26 @@ func TestAPIGolden(t *testing.T) {
 	if got.String() != string(want) {
 		t.Fatalf("exported agent API changed. Review with go test ./agent -run '^TestAPIGolden$' -update-agent-api and git diff -- agent/testdata/exported-api.golden\nActual API:\n%s", got.String())
 	}
+}
+
+// testBuildFlags are the flags `go test` built this binary with that change
+// compiled packages (-race, -tags). `go list -export` then finds the
+// dependencies' export data already in the build cache from building this
+// test, instead of compiling every dependency again: with a cold cache that
+// second build took longer than the package's test timeout on the macOS runner.
+func testBuildFlags() []string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return nil
+	}
+	var flags []string
+	for _, s := range info.Settings {
+		switch {
+		case s.Key == "-race" && s.Value == "true":
+			flags = append(flags, "-race")
+		case s.Key == "-tags" && s.Value != "":
+			flags = append(flags, "-tags="+s.Value)
+		}
+	}
+	return flags
 }

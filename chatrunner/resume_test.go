@@ -425,7 +425,9 @@ func TestDeskWorkWaitsForTheInterruptedTurn(t *testing.T) {
 			planner := &messagePlanner{}
 			w := newWiredIn(t, dir, false, withDesk(planner, func(o *chatrunner.Options) {
 				if release == "timeout" {
-					o.InterruptedHold = 500 * time.Millisecond
+					// Long enough that the owner is told before the hold runs
+					// out on a slow runner: a notice for an ended hold is dropped.
+					o.InterruptedHold = 5 * time.Second
 				}
 			}))
 			if _, err := w.runner.RecoverTurns(t.Context()); err != nil {

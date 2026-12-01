@@ -137,6 +137,9 @@ type mailProvider struct {
 }
 
 func (p *mailProvider) StreamChat(ctx context.Context, req llmtypes.ChatRequest) (<-chan llmtypes.StreamEvent, error) {
+	// Read the switches before counting the call: a test that sees the count
+	// and flips a switch must not change how this call ends.
+	fail, failAfter := p.fail.Load(), p.failAfter.Load()
 	p.calls.Add(1)
 	text := req.EffectiveSystemPrompt()
 	p.mu.Lock()
@@ -150,10 +153,10 @@ func (p *mailProvider) StreamChat(ctx context.Context, req llmtypes.ChatRequest)
 		case <-p.block:
 		}
 	}
-	if p.fail.Load() {
+	if fail {
 		return nil, errors.New("model unavailable")
 	}
-	if p.failAfter.Load() {
+	if failAfter {
 		return fake.New(fake.Response{Events: []llmtypes.StreamEvent{{Type: llmtypes.EventDelta, Content: "partial"}, {Type: llmtypes.EventError, Error: "failed after delivery"}}}).StreamChat(ctx, req)
 	}
 	return fake.New(fake.Text("handled")).StreamChat(ctx, req)

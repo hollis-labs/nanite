@@ -28,6 +28,11 @@ func TestMain(m *testing.M) {
 	}
 	// No test may reach a real keychain: every lookup finds nothing.
 	keychainLookup = func(context.Context, string, string) (bool, bool, error) { return false, true, nil }
+	// The ACP conformance runs this binary as nanite (see testNanite).
+	if os.Getenv(envRunMain) == "1" {
+		main()
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 

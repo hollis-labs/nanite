@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.21.0
+
+Nanite can now run as an ACP agent (`nanite acp`), runs hooks written in Claude Code's format,
+and parses shell commands for its denylist (v2). The hooks and the denylist change what Nanite
+allows or blocks, so this is a minor release.
 
 - **Hooks, in Claude Code's format.** The `hooks` key of the settings files (managed
   `/etc/nanite/managed-settings.json`, the home's `settings.json`, the project's
@@ -13,7 +17,8 @@
   rewrites the call. Layers resolve managed > user > project. Every hook entry needs Nanite's
   `"onError": "open"|"closed"` key; one without it, or of another type (`http`, ...), is a
   configuration error and Nanite does not start. Trace records fill `hooks_run`. New
-  `agent.Options.Hooks` and `agent.Hook`. See [docs/hooks.md](docs/hooks.md).
+  `agent.Options.Hooks` and `agent.Hook`. See [docs/hooks.md](docs/hooks.md). Conduit's Claude
+  hook adapter (`conduit hook claude`) works with Nanite unchanged (#115).
 - Nanite now imports `github.com/hollis-labs/libs/harness/core` itself (main already required it; no version change), still at the version the Substrate BOM
   pins (v0.17.1-0.20261119210534-e787671699c2).
 - **`nanite acp`: Nanite as an ACP agent.** Serves the Agent Client Protocol (v1) on stdio with
@@ -21,8 +26,21 @@
   the session id is a ULID that names its state as `--session-id` does. session/new takes `cwd`
   and `mcpServers`. session/load replays the transcript, and session/resume replays it when the
   client sends `replayFrom` (advertised). Permission requests follow the agent's own rules and
-  mode. See [docs/acp.md](docs/acp.md).
+  mode. See [docs/acp.md](docs/acp.md) (#114, issue #107).
 - Requires `github.com/hollis-labs/libs/agent/chat` v0.4.0 (was v0.2.0), which `agent/acp` needs.
+  **Behaviour note:** with chat v0.4.0, `History` of a conversation with no runs answers
+  `"events": []`, not `null`.
+- **Shell denylist v2.** The Bash tool's denylist now parses each command (`mvdan.cc/sh/v3`
+  v3.14.1) and adds structured rules, so it catches bypasses v1's text match missed (for example
+  text piped into a shell, `$( )`, `bash -c`, redefined names, heredocs Bash and the parser read
+  differently); commands that cannot be parsed or analyzed are blocked. The structured rules only
+  add blocks. A v1 match is excused only when the whole command lies in a conservative one-line
+  subset (no newline or control characters, no backslash, no unquoted `#`, no `<<`, no `$'…'` or
+  `$"…"`, balanced quotes) and its v1 text never runs (for example `echo 'rm -rf /'`,
+  `grep -n "dd if=" README.md`, `git commit -m "fix reboot loop"`). Everything else keeps v1's
+  behaviour. **v1 behaviour kept:** commands outside the subset whose v1 text never runs, such as
+  `printf '%s\n' "rm -rf /"`, a heredoc or here-string containing `rm -rf /` or `reboot`, stay
+  blocked as in v1; some multi-line false positives therefore still block (#112).
 
 ## 0.20.0
 

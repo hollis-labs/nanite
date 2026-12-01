@@ -189,6 +189,7 @@ func (e *Engine) executeDispatch(ctx context.Context, r *Run, info store.Convers
 			err = errors.New(clean)
 		}
 	}
+	tr.rec.HooksRun = e.hooksRun(nil)
 	_ = e.panics.Call("trace", func() error { e.writeTrace(ctx, tr.rec, tr.x, result, err); return nil }, panics.With("conversation", info.ID), panics.With("run", r.id))
 	endSpan()
 	terminal := r.terminal(result, err)

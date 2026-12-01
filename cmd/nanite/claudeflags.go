@@ -1,17 +1,22 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/hollis-labs/libs/agent/agentdir"
 	"github.com/hollis-labs/nanite/agent"
 	"github.com/hollis-labs/nanite/internal/headless"
+	"github.com/hollis-labs/nanite/internal/hookengine"
 	"github.com/hollis-labs/substrate/module"
 	"github.com/hollis-labs/substrate/modules/logging"
 	"github.com/hollis-labs/substrate/modules/secrets"
@@ -46,8 +51,47 @@ func (f *claudeFlags) register(cmd *cobra.Command) {
 
 // projectConfig is what workspace mode found for the workspace (internal/workspace), least
 // specific first: settings files, MCP files and skill directories that the flags then override.
+// userSettings is the one of settings that is the home's (the user layer of hooks).
 type projectConfig struct {
 	settings, mcp, skillDirs []string
+	userSettings             string
+}
+
+// managedSettings is the machine's managed settings file, like Claude Code's
+// managed-settings.json: Nanite reads only its hooks, the managed layer, which no user or
+// project hook overrides. A missing file has none.
+var managedSettings = func() string {
+	if runtime.GOOS == "darwin" {
+		return "/Library/Application Support/Nanite/managed-settings.json"
+	}
+	return "/etc/nanite/managed-settings.json"
+}()
+
+// readManaged reads the managed layer's hooks.
+func readManaged(stderr io.Writer) ([]agent.Hook, error) {
+	raw, err := os.ReadFile(managedSettings) // #nosec G304 -- the machine's managed settings file, a fixed path.
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("managed settings: %w", err)
+	}
+	hooks, unused, err := hookengine.Parse(raw, managedSettings)
+	if err != nil {
+		return nil, err
+	}
+	var all map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &all)
+	for k := range all {
+		if k != "hooks" {
+			unused = append(unused, k)
+		}
+	}
+	if len(unused) > 0 {
+		slices.Sort(unused)
+		_, _ = fmt.Fprintf(stderr, "nanite: managed settings %s: not used (Nanite reads only its hooks): %s\n", managedSettings, strings.Join(unused, ", "))
+	}
+	return hooks, nil
 }
 
 // apply sets the flags on the agent's options, over base. It returns the gate to use when
@@ -61,6 +105,13 @@ func (f *claudeFlags) apply(app *module.App, dir string, stderr io.Writer, o *ag
 	if f.settings != "" {
 		sources = append(sources, f.settings)
 	}
+	// Hooks: managed > user (the home's settings.json) > project (each workspace
+	// .nanite/settings.json, then --settings), resolved by name; see docs/hooks.md.
+	managed, err := readManaged(stderr)
+	if err != nil {
+		return nil, noop, err
+	}
+	var userHooks, projectHooks [][]agent.Hook
 	for _, src := range sources {
 		one, err := headless.ReadSettings(src)
 		if err != nil {
@@ -68,6 +119,14 @@ func (f *claudeFlags) apply(app *module.App, dir string, stderr io.Writer, o *ag
 		}
 		if len(one.Ignored) > 0 {
 			_, _ = fmt.Fprintf(stderr, "nanite: settings %s: not used: %s\n", settingsName(src), strings.Join(one.Ignored, ", "))
+		}
+		if len(one.UnusedHooks) > 0 {
+			_, _ = fmt.Fprintf(stderr, "nanite: settings %s: hook events Nanite does not fire: %s\n", settingsName(src), strings.Join(one.UnusedHooks, ", "))
+		}
+		if base.userSettings != "" && src == base.userSettings {
+			userHooks = append(userHooks, one.Hooks)
+		} else {
+			projectHooks = append(projectHooks, one.Hooks)
 		}
 		for k, v := range one.Env {
 			if err := os.Setenv(k, v); err != nil {
@@ -83,12 +142,14 @@ func (f *claudeFlags) apply(app *module.App, dir string, stderr io.Writer, o *ag
 		settings.Permissions.DefaultMode = firstNonEmpty(one.Permissions.DefaultMode, settings.Permissions.DefaultMode)
 		settings.Permissions.AdditionalDirectories = append(settings.Permissions.AdditionalDirectories, one.Permissions.AdditionalDirectories...)
 	}
+	if o.Hooks, err = hookengine.Resolve([][]agent.Hook{managed}, userHooks, projectHooks); err != nil {
+		return nil, noop, fmt.Errorf("settings hooks: %w", err)
+	}
 	o.Model = firstNonEmpty(f.model, settings.Model)
 	mode := firstNonEmpty(f.permissionMode, settings.Permissions.DefaultMode)
 	if f.skipPermissions {
 		mode = "bypassPermissions"
 	}
-	var err error
 	if o.PermissionMode, err = headless.PermissionMode(mode); err != nil {
 		return nil, noop, err
 	}

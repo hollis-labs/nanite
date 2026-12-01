@@ -1,0 +1,6 @@
+{
+  "command": "echo hi",
+  "input": {"hook_event_name":"PreToolUse","session_id":"01M8S3SH0HQR6D1VXQMZFFB7BG","cwd":"/tmp/p5c/work","permission_mode":"default","tool_name":"Bash","tool_input":{"command":"echo hi"},"tool_use_id":"call_0"},
+  "reply": "",
+  "exit": 0
+}

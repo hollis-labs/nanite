@@ -1,0 +1,6 @@
+{
+  "command": "shred /dev/sdz",
+  "input": {"hook_event_name":"PreToolUse","session_id":"01M8S8FREHQE07SNXMXTEXKHA2","cwd":"/tmp/p5c/work","permission_mode":"default","tool_name":"Bash","tool_input":{"command":"shred /dev/sdz"},"tool_use_id":"call_0"},
+  "reply": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"conduit: denied by policy: deny deny-device-write: shred on /dev/sdz. This never runs, in any form; do not retry variants of it. If the outcome is needed, ask the owner.\"}}\n",
+  "exit": 0
+}

@@ -12,9 +12,11 @@ import (
 	"sync"
 
 	"github.com/hollis-labs/libs/agent/agentdir"
+	hooks "github.com/hollis-labs/libs/harness/core/interception/hooks"
 	rules "github.com/hollis-labs/libs/security/policy/permission"
 	"github.com/hollis-labs/libs/security/secrets"
 
+	"github.com/hollis-labs/nanite/internal/hookengine"
 	"github.com/hollis-labs/nanite/internal/mcpclient"
 	"github.com/hollis-labs/nanite/internal/permission"
 	"github.com/hollis-labs/nanite/internal/tools"
@@ -42,10 +44,7 @@ func PermissionMode(m string) (string, error) {
 }
 
 // claudeTools are Claude Code's tool names and Nanite's equivalents.
-var claudeTools = map[string]string{
-	"Bash": "bash", "Read": "read_file", "Write": "write_file", "Edit": "edit_file", "MultiEdit": "edit_file",
-	"Glob": "find_files", "Grep": "search_files", "LS": "list_dir", "TodoWrite": "todo_write", "Task": "subtask",
-}
+var claudeTools = hookengine.ClaudeTools
 
 // Rule turns one claude permission rule ("Bash", "Bash(git log:*)", "Read(src/**)", "mcp__srv",
 // "mcp__srv__tool") into a Nanite rule with the given behavior.
@@ -73,8 +72,8 @@ func Rule(entry, behavior string) (rules.Rule, error) {
 	return r, nil
 }
 
-// Settings is what Nanite reads from a claude --settings file: permissions, env and model.
-// Other keys (hooks, sandbox, statusLine, ...) are ignored.
+// Settings is what Nanite reads from a claude --settings file: permissions, env, model and
+// hooks. Other keys (sandbox, statusLine, ...) are ignored.
 type Settings struct {
 	Permissions struct {
 		Allow                 []string `json:"allow"`
@@ -85,8 +84,12 @@ type Settings struct {
 	} `json:"permissions"`
 	Env   map[string]string `json:"env"`
 	Model string            `json:"model"`
-	// Ignored lists the top-level keys Nanite does not use, so the caller can say so.
-	Ignored []string `json:"-"`
+	// Hooks are the file's hooks (internal/hookengine.Parse), not yet resolved across layers.
+	Hooks []hooks.Hook `json:"-"`
+	// Ignored lists the top-level keys Nanite does not use, so the caller can say so, and
+	// UnusedHooks the hook events Nanite does not fire.
+	Ignored     []string `json:"-"`
+	UnusedHooks []string `json:"-"`
 }
 
 // Rules are the settings' permission rules.
@@ -125,11 +128,20 @@ func ReadSettings(v string) (Settings, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return Settings{}, fmt.Errorf("--settings: %w", err)
 	}
+	source := v
+	if strings.HasPrefix(strings.TrimSpace(v), "{") {
+		source = "(inline)"
+	}
+	// A hook Nanite cannot run as written (no onError, another type) refuses the whole file:
+	// Nanite does not start with a hook silently dropped or run in a guessed mode.
+	if s.Hooks, s.UnusedHooks, err = hookengine.Parse(raw, source); err != nil {
+		return Settings{}, err
+	}
 	var all map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &all)
 	for k := range all {
 		switch k {
-		case "permissions", "env", "model":
+		case "permissions", "env", "model", "hooks":
 		default:
 			s.Ignored = append(s.Ignored, k)
 		}

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Hooks, in Claude Code's format.** The `hooks` key of the settings files (managed
+  `/etc/nanite/managed-settings.json`, the home's `settings.json`, the project's
+  `.nanite/settings.json`, `--settings`) is no longer ignored: `command` hooks run at all eleven
+  events of the harness hooks contract (`libs/harness/core/interception/hooks`), through
+  `cmdhook.Runner`, with Claude's and the contract's output both understood. A PreToolUse deny
+  stops the call (also in yolo mode) and the model gets the reason; ask goes to the normal
+  approval path (terminal, `--permission-prompt-tool`, ACP `session/request_permission`) and is
+  never auto-approved; allow skips an ask but never overrides a deny rule; `updatedInput`
+  rewrites the call. Layers resolve managed > user > project. Every hook entry needs Nanite's
+  `"onError": "open"|"closed"` key; one without it, or of another type (`http`, ...), is a
+  configuration error and Nanite does not start. Trace records fill `hooks_run`. New
+  `agent.Options.Hooks` and `agent.Hook`. See [docs/hooks.md](docs/hooks.md).
+- Nanite now imports `github.com/hollis-labs/libs/harness/core` itself (main already required it; no version change), still at the version the Substrate BOM
+  pins (v0.17.1-0.20261119210534-e787671699c2).
 - **`nanite acp`: Nanite as an ACP agent.** Serves the Agent Client Protocol (v1) on stdio with
   `github.com/hollis-labs/libs/agent/acp`. Each session is a chat conversation on `chatrunner`;
   the session id is a ULID that names its state as `--session-id` does. session/new takes `cwd`

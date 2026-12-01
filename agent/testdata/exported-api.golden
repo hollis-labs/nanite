@@ -154,6 +154,20 @@ type HistoryHit = github.com/hollis-labs/nanite/internal/engine.HistoryHit struc
   field Role string
   field At time.Time
   field Snippet string
+type Hook = github.com/hollis-labs/libs/harness/core/interception/hooks.Hook struct
+  field Name string
+  field Event github.com/hollis-labs/libs/harness/core/interception/hooks.Event
+  field Kind github.com/hollis-labs/libs/harness/core/interception/hooks.Kind
+  field Matcher string
+  field Command string
+  field CommandArgs []string
+  field MCPTool github.com/hollis-labs/libs/harness/core/interception/hooks.MCPToolRef
+  field Timeout time.Duration
+  field Async bool
+  field AdditionalContextLimit int
+  field OnError github.com/hollis-labs/libs/harness/core/interception/hooks.OnError
+  field Layer github.com/hollis-labs/libs/harness/core/interception/hooks.Layer
+  (Hook) Validate() error
 type HostFired = github.com/hollis-labs/nanite/internal/engine.HostFired struct
   field Fired []string
   field Actions []github.com/hollis-labs/libs/agent/steer.Action
@@ -259,6 +273,7 @@ type Options struct
   field AddSkillDirs []string
   field Instructions []string
   field PermissionRules []PermissionRule
+  field Hooks []Hook
   field ToolPackageEnv []string
   field ToolRegistry *github.com/hollis-labs/nanite/toolregistry.Client
   field Provider github.com/hollis-labs/libs/llm/core/llmcontracts.Provider

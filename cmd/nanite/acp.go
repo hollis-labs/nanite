@@ -153,7 +153,7 @@ func (h *acpHost) Open(ctx context.Context, id, cwd string, servers []acp.MCPSer
 		Secrets: secrets.Resolver(h.app), PDP: appPDP{policy.From(h.app)}, Gateway: gw}
 	var base projectConfig
 	if ws != nil {
-		base = projectConfig{settings: ws.project.Settings, mcp: ws.project.MCP, skillDirs: ws.project.SkillDirs}
+		base = ws.projectConfig()
 	}
 	// The project's settings, MCP files and skills as the CLI reads them with
 	// no flags; permission prompts go to the client (the runner's gate).

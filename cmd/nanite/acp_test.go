@@ -251,3 +251,81 @@ func TestACPRunnerConformance(t *testing.T) {
 		ApprovalText: acpPermissionPrompt,
 	})
 }
+
+// acpHookClient records the permission requests `nanite acp` sends and
+// rejects them.
+type acpHookClient struct {
+	mu    sync.Mutex
+	asked []acp.RequestPermissionRequest
+}
+
+func (c *acpHookClient) SessionUpdate(context.Context, acp.SessionNotification) {}
+
+func (c *acpHookClient) RequestPermission(_ context.Context, req acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
+	c.mu.Lock()
+	c.asked = append(c.asked, req)
+	c.mu.Unlock()
+	return acp.Selected("reject_once"), nil
+}
+
+// TestACPHookAskIsAPermissionRequest: the project's settings allow Write, so
+// the rules would run the model's write_file unasked; a PreToolUse hook asks
+// instead, and the ask reaches the ACP client as session/request_permission.
+// The client rejects it and the file is not written. Without the hook the
+// same turn writes the file unasked.
+func TestACPHookAskIsAPermissionRequest(t *testing.T) {
+	bin := builtNanite(t)
+	for _, withHook := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hook=%v", withHook), func(t *testing.T) {
+			e := newACPEnv(t)
+			settings := map[string]any{"permissions": map[string]any{"allow": []string{"Write"}}}
+			if withHook {
+				hook := filepath.Join(t.TempDir(), "ask.sh")
+				if err := os.WriteFile(hook, []byte("#!/bin/sh\nprintf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"a person should see this write\"}}'\n"), 0o700); err != nil { // #nosec G306 -- an executable hook script in the test's temp dir
+					t.Fatal(err)
+				}
+				settings["hooks"] = map[string]any{"PreToolUse": []any{map[string]any{"matcher": "Write",
+					"hooks": []any{map[string]any{"type": "command", "command": hook, "onError": "closed"}}}}}
+			}
+			b, _ := json.Marshal(settings)
+			if err := os.MkdirAll(filepath.Join(e.workspace, ".nanite"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(e.workspace, ".nanite", "settings.json"), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(bin, "acp") // #nosec G204 -- the binary this test built.
+			cmd.Env = append(os.Environ(), e.env...)
+			cmd.Dir = e.workspace
+			cmd.Stderr = os.Stderr
+			p, err := acp.StartProcess(cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &acpHookClient{}
+			conn := acp.NewClientConn(p, client, acp.ConnOptions{})
+			t.Cleanup(func() { _ = conn.Close(); _ = p.Close(); _ = p.Wait() })
+			ctx := t.Context()
+			if _, err := conn.Initialize(ctx, acp.InitializeRequest{ClientInfo: &acp.Implementation{Name: "hook-test", Version: "0"}}); err != nil {
+				t.Fatal(err)
+			}
+			s, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: e.workspace, MCPServers: []acp.MCPServer{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.Prompt(ctx, acp.PromptRequest{SessionID: s.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock(acpPermissionPrompt)}}); err != nil {
+				t.Fatal(err)
+			}
+			client.mu.Lock()
+			asked := len(client.asked)
+			client.mu.Unlock()
+			_, statErr := os.Stat(filepath.Join(e.workspace, "note.txt"))
+			if withHook && (asked != 1 || statErr == nil) {
+				t.Fatalf("with the hook: %d permission requests, note.txt written = %v", asked, statErr == nil)
+			}
+			if !withHook && (asked != 0 || statErr != nil) {
+				t.Fatalf("without the hook: %d permission requests, note.txt: %v", asked, statErr)
+			}
+		})
+	}
+}

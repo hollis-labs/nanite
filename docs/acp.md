@@ -80,7 +80,8 @@ name and URI. Other content is ignored: no prompt capability beyond the baseline
 ## Permissions
 
 The agent's own permission rules and mode decide which calls ask (`permissions.yaml`, the
-project's `.nanite/settings.json`, `host.yaml`'s `permissions.mode`). Nothing here changes them,
+project's `.nanite/settings.json`, `host.yaml`'s `permissions.mode`), as do PreToolUse hooks that
+answer `ask` ([hooks](hooks.md)). Nothing here changes them,
 and `nanite acp` never runs in `yolo` unless that configuration says so. A call that asks is put to
 the client with `session/request_permission`:
 

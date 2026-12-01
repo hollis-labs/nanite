@@ -120,9 +120,10 @@ whole tree (a lead's covers its council). A tree's total is a record's
 
 Sinks: `Options.TraceFiles` appends to `DataDir/traces/YYYY-MM-DD.jsonl` (the
 CLI turns it on), `Options.TraceSink` receives each record in process, and the
-turn span gets the summary as OpenTelemetry GenAI attributes. The fields for
-the situation, classifier, selector reason, reflexes and hooks are reserved
-and stay empty until those layers exist.
+turn span gets the summary as OpenTelemetry GenAI attributes. `hooks_run`
+lists the hooks the turn ran ([hooks](hooks.md)). The fields for the
+situation, classifier, selector reason and reflexes are filled by steering
+when it runs.
 
 ## Permission flow
 
@@ -131,7 +132,9 @@ permission rules. A deny from either stops the call. An ask passes to the
 host gate for an approval decision. Policy failures and unsupported
 obligations fail closed. The embedding default gate denies requests that
 require approval. The REPL can prompt the user. File tools apply workspace
-confinement separately from these decisions.
+confinement separately from these decisions. PreToolUse hooks run before the
+rules: their deny stops the call, their ask sends it to the gate, and their
+allow answers an ask but never a deny ([hooks](hooks.md)).
 
 ## Conversation storage
 

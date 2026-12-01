@@ -1,0 +1,6 @@
+{
+  "command": "go test ./...",
+  "input": {"hook_event_name":"PreToolUse","session_id":"01M8S3SH2PM163TCJFAJHTX6NX","cwd":"/tmp/p5c/work","permission_mode":"default","tool_name":"Bash","tool_input":{"command":"go test ./..."},"tool_use_id":"call_0"},
+  "reply": "{\"hookSpecificOutput\":{\"additionalContext\":\"conduit: elevated tier, runs confined in the workspace sandbox and is recorded (run linked to gate event 1a2323edf99-45735b). If it fails because the sandbox refused a write or the network, say so rather than working around it.\",\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"allow\",\"updatedInput\":{\"command\":\"/tmp/p5c/bin/conduit run --gateway --via claude-code --session 01M8S3SH2PM163TCJFAJHTX6NX --parent gate:1a2323edf99-45735b -C /tmp/p5c/work --sandbox workspace -c 'go test ./...'\"}}}\n",
+  "exit": 0
+}

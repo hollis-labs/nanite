@@ -29,6 +29,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/control"
 	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/engine"
+	"github.com/hollis-labs/nanite/internal/hookengine"
 	"github.com/hollis-labs/nanite/internal/provider"
 	"github.com/hollis-labs/nanite/internal/recovery"
 	"github.com/hollis-labs/nanite/internal/slots"
@@ -102,6 +103,10 @@ type Options struct {
 	// PermissionRules are evaluated together with permissions.yaml's rules (deny, then ask,
 	// then allow).
 	PermissionRules []PermissionRule
+	// Hooks run at the agent's hook events (docs/hooks.md), already resolved across their
+	// layers (managed > user > project). Each must be a valid command hook with its failure
+	// mode set. They run as subprocesses with the host's authority, in WorkDir.
+	Hooks []Hook
 	// ToolPackageEnv names credential-like host variables (provider key
 	// variables, PATs, DSNs, credential URLs, or names containing KEY, TOKEN,
 	// SECRET, AUTH, PASSWORD or CREDENTIAL) that tool packages may pass through
@@ -476,6 +481,14 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 		}
 		providers[spec.Name] = spec
 	}
+	var hookSet *hookengine.Set
+	if len(opts.Hooks) > 0 {
+		if hookSet, err = hookengine.New(opts.Hooks, work); err != nil {
+			_ = db.Close()
+			_ = lock.Close()
+			return nil, err
+		}
+	}
 	overrides := definition.Overrides{Model: opts.Model, PermissionMode: opts.PermissionMode, StrictMCP: opts.StrictMCP,
 		MCP: agentdir.MCPConfig{Servers: maps.Clone(opts.MCPServers)}, Rules: slices.Clone(opts.PermissionRules),
 		SkillDirs: slices.Clone(opts.AddSkillDirs)}
@@ -492,7 +505,7 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 		Tools: &a.tools.groups, Skills: &a.skills.groups, WorkspaceRoots: roots, PanicReporter: opts.PanicReporter,
 		DailyTokenBudget: opts.DailyTokenBudget, MaxOutputTokens: opts.MaxOutputTokens, MaxSteps: opts.MaxSteps,
 		TraceSink: opts.TraceSink, TraceDir: traceDir, SubtaskResultCap: subtasks.resultCap, SubtaskLimit: subtasks.limit, TurnTokenBudget: subtasks.turnBudget, IdleTimeout: rt.idleTimeout, CompactAt: rt.compactAt, CompactKeepTokens: rt.keepTokens, CompactionPrompt: rt.prompt, CompactionInputTokens: rt.inputTokens, Steering: opts.Steering,
-		SlotBudgets: maps.Clone(opts.SlotBudgets), SlotPlacement: maps.Clone(opts.SlotPlacement),
+		SlotBudgets: maps.Clone(opts.SlotBudgets), SlotPlacement: maps.Clone(opts.SlotPlacement), Hooks: hookSet,
 	})
 	if err != nil {
 		_ = db.Close()

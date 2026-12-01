@@ -16,10 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hollis-labs/libs/agent/acp/acptest"
 	"github.com/hollis-labs/nanite/internal/headless/headlesstest"
 )
 
 func TestMain(m *testing.M) {
+	// The ACP conformance runs its tap (and nothing else) from this binary.
+	acptest.Main()
 	if headlesstest.ServeIfAsked() {
 		return
 	}

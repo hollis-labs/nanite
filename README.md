@@ -37,4 +37,4 @@ func ask(ctx context.Context, dir, prompt string) (string, error) {
 }
 ```
 
-[Working in any directory](docs/workspace.md) · [Running headless, like claude -p](docs/headless.md) · [Registry agent materialization](docs/registry-agents.md) · [Embedding walkthrough](docs/embedding.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md)
+[Working in any directory](docs/workspace.md) · [Running headless, like claude -p](docs/headless.md) · [Running as an ACP agent](docs/acp.md) · [Registry agent materialization](docs/registry-agents.md) · [Embedding walkthrough](docs/embedding.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md)

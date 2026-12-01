@@ -76,6 +76,10 @@ func runArgs(ctx context.Context, argv []string) error {
 		}
 		return control.Stop(ctx, filepath.Join(dir, ".nanite"))
 	}
+	if len(args) > 0 && args[0] == "acp" {
+		// Each ACP session picks its agent and state from its cwd (cmd/nanite/acp.go).
+		return runACP(ctx, dir, dirGiven, args[1:])
+	}
 	restore, err := useConfigFile(configIndependent(args))
 	if err != nil {
 		return err

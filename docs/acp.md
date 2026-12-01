@@ -1,0 +1,93 @@
+# Running Nanite as an ACP agent
+
+`nanite acp` serves Nanite over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP
+v1) on stdin and stdout, so an editor or another ACP client can run it the way it runs any ACP
+agent. The protocol is `github.com/hollis-labs/libs/agent/acp`. Its
+[DESIGN.md](https://github.com/hollis-labs/libs/blob/main/agent/acp/DESIGN.md) records why it is
+hand-rolled rather than built on `coder/acp-go-sdk`.
+
+```sh
+nanite acp                 # each session's cwd picks the agent, as `nanite` does in a directory
+nanite acp -C ./my-agent   # every session runs this agent directory, in the session's cwd
+```
+
+Standard output carries only protocol frames. Logs and warnings go to standard error.
+
+## Which agent a session runs
+
+The client gives each session a `cwd` (session/new, session/load, session/resume). Nanite places
+the session the way the CLI places a run:
+
+| Case | Agent | Session state |
+| --- | --- | --- |
+| `-C <dir>` | `<dir>` | `<dir>/.nanite`, shared by every session (one conversation each) |
+| no `-C`, `cwd` is an agent directory | `cwd` | `cwd/.nanite`, shared, as above |
+| no `-C`, any other `cwd` | the home (`$NANITE_HOME`, default `~/.nanite`) | `~/.nanite/projects/<workspace>/<session id>/`, as `--session-id` keeps it ([workspace mode](workspace.md)) |
+
+In workspace mode the session reads what `nanite` reads in that directory: the `AGENTS.md` layers,
+`.nanite/settings.json` (permission rules and `defaultMode`), `.mcp.json` and `.nanite/skills`.
+An agent directory's data directory is open for one session at a time. Sessions of the same
+agent directory take turns with it: a session's agent is reopened when another session had it,
+and a prompt fails while another session's turn is running there.
+
+## Sessions and transcripts
+
+- **session/new** mints a ULID, the session id. It names the session's state (above) and the
+  chat conversation whose Nanite conversation is `chat-<ULID>` (`chatrunner.ConversationID`).
+  The conversation is created at once, so a session with no turns can still be loaded.
+- **session/load** replays the session's transcript as `session/update` before it answers.
+- **session/resume** answers without replay unless the client sends `replayFrom`. Nanite
+  advertises replay on resume (`sessionCapabilities.resume._meta["com.github.hollis-labs.acp/replay"]`
+  with cursor `start`), so a v1 client may ask for it. The replay ends with one `replay_complete`.
+- **session/close** releases the session's agent.
+- An unknown session id, or one with no state for that `cwd`, is error `-32002`.
+
+A turn left unfinished when the process died is kept, as the chat host keeps it: the next prompt
+in the session replaces it.
+
+## MCP servers
+
+The servers in session/new (or load and resume) are added to the agent's and the project's
+`.mcp.json` servers. A server with the same name replaces the configured one. stdio, `http` and
+`sse` servers are accepted.
+
+## Turns
+
+Each prompt is one chat turn on [`chatrunner`](embedding.md), the runner the chat host uses.
+Nanite's events become chatstream events there, and this table says what goes on the ACP wire:
+
+| Nanite event (chatrunner's chatstream event) | ACP |
+| --- | --- |
+| `TextDelta` (text `part.delta`) | `agent_message_chunk` |
+| `Thinking` (reasoning `part.delta`) | `agent_thought_chunk` |
+| a text or reasoning part that arrived whole | one chunk with its text |
+| `ToolCallStarted` (tool_call part) | `tool_call`: `toolCallId`, `title` the tool, `kind`, `status: pending`, `rawInput` |
+| `ToolCallFinished` (tool_result part) | `tool_call_update`: `status` `completed` or `failed`, the result text as `content` |
+| `PermissionAsked` (`approval.request`) | `session/request_permission` for that tool call (below) |
+| `RunFinished` (`run.finish`) | the prompt's `stopReason`: `end_turn`; `max_tokens` (length or context window); `max_turn_requests` (step limit); `refusal` |
+| cancelled (`run.abort`) | `stopReason: cancelled` |
+| `RunFailed` (`run.error`) | a JSON-RPC error for session/prompt |
+| slots, usage, steering, notices and other activities | not sent (ACP v1 has no update for them) |
+
+Tool kinds: `read_file` and `list_dir` are `read`; `write_file` and `edit_file` `edit`; `bash`
+`execute`; `search_files`, `find_files` and `search_history` `search`; others `other`.
+
+The prompt's `text` blocks are the user's message, and each `resource_link` adds a line with its
+name and URI. Other content is ignored: no prompt capability beyond the baseline is advertised.
+
+`session/cancel` cancels the turn. A prompt sent during a turn waits for it.
+
+## Permissions
+
+The agent's own permission rules and mode decide which calls ask (`permissions.yaml`, the
+project's `.nanite/settings.json`, `host.yaml`'s `permissions.mode`). Nothing here changes them,
+and `nanite acp` never runs in `yolo` unless that configuration says so. A call that asks is put to
+the client with `session/request_permission`:
+
+| Option | Kind | Nanite's answer |
+| --- | --- | --- |
+| Allow once | `allow_once` | allow this call |
+| Allow for this session | `allow_always` | allow this tool for the rest of the conversation (not offered for a subtask's relayed ask, which is answered once) |
+| Reject | `reject_once` | deny |
+
+A cancelled request (the turn was cancelled) denies the call.

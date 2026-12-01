@@ -4,8 +4,9 @@ go 1.26.11
 
 require (
 	github.com/google/go-cmp v0.7.0
+	github.com/hollis-labs/libs/agent/acp v0.0.0-20261201040642-2b040d361ca9
 	github.com/hollis-labs/libs/agent/agentdir v0.6.0
-	github.com/hollis-labs/libs/agent/chat v0.2.0
+	github.com/hollis-labs/libs/agent/chat v0.4.0
 	github.com/hollis-labs/libs/agent/steer v0.2.0
 	github.com/hollis-labs/libs/agent/trace v0.2.0
 	github.com/hollis-labs/libs/security/policy v0.1.0
@@ -21,6 +22,7 @@ require (
 require (
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/creack/pty v1.1.24 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0 // indirect

@@ -29,32 +29,21 @@ const (
 	acpLongPrompt       = "acp: work until cancelled"
 )
 
-var (
-	naniteBinOnce sync.Once
-	naniteBin     string
-	naniteBinErr  error
-)
+// envRunMain makes this test binary run main() instead of the tests (see
+// TestMain), so the conformance drives the real `nanite acp` without a
+// `go build` inside the test: a nested build, with a cold build cache, took
+// longer than the package's whole test timeout on the macOS runner.
+const envRunMain = "NANITE_TEST_RUN_MAIN"
 
-// builtNanite builds cmd/nanite once per test binary: the conformance drives
-// the real `nanite acp`, as a client would.
-func builtNanite(t *testing.T) string {
+// testNanite is the `nanite` the conformance runs: this test binary, which
+// runs main() when newACPEnv's environment sets envRunMain.
+func testNanite(t *testing.T) string {
 	t.Helper()
-	naniteBinOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "nanite-acp-bin-")
-		if err != nil {
-			naniteBinErr = err
-			return
-		}
-		naniteBin = filepath.Join(dir, "nanite")
-		out, err := exec.Command("go", "build", "-o", naniteBin, ".").CombinedOutput() // #nosec G204 -- the test builds its own package.
-		if err != nil {
-			naniteBinErr = fmt.Errorf("go build: %w\n%s", err, out)
-		}
-	})
-	if naniteBinErr != nil {
-		t.Fatal(naniteBinErr)
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	return naniteBin
+	return bin
 }
 
 // fixture is one response body: a recorded one, or one derived from a
@@ -160,7 +149,7 @@ func newACPEnv(t *testing.T) acpEnv {
 	return acpEnv{
 		workspace: ws, home: home,
 		env: []string{"HOME=" + user, "XDG_CONFIG_HOME=" + filepath.Join(root, "config"), "NANITE_HOME=" + home,
-			"NANITE_GATEWAY_URL=" + url, "NANITE_GATEWAY_KEY_REF=" + ref, "NANITE_CONFIG=", "NANITE_OTEL_DISABLED=1"},
+			"NANITE_GATEWAY_URL=" + url, "NANITE_GATEWAY_KEY_REF=" + ref, "NANITE_CONFIG=", "NANITE_OTEL_DISABLED=1", envRunMain + "=1"},
 	}
 }
 
@@ -171,7 +160,7 @@ func newACPEnv(t *testing.T) acpEnv {
 func TestACPClientConformance(t *testing.T) {
 	e := newACPEnv(t)
 	acptest.RunClientConformance(t, acptest.Target{
-		Command:          []string{builtNanite(t), "acp"},
+		Command:          []string{testNanite(t), "acp"},
 		Env:              e.env,
 		Cwd:              e.workspace,
 		PermissionPrompt: acpPermissionPrompt,
@@ -199,7 +188,7 @@ func TestACPClientConformanceAgentDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	acptest.RunClientConformance(t, acptest.Target{
-		Command:          []string{builtNanite(t), "acp", "-C", dir},
+		Command:          []string{testNanite(t), "acp", "-C", dir},
 		Env:              e.env,
 		Cwd:              e.workspace,
 		PermissionPrompt: acpPermissionPrompt,
@@ -213,7 +202,7 @@ func TestACPClientConformanceAgentDir(t *testing.T) {
 // TestACPRunnerConformance runs agent/chat's runner conformance through
 // acprunner against `nanite acp`.
 func TestACPRunnerConformance(t *testing.T) {
-	bin := builtNanite(t)
+	bin := testNanite(t)
 	chattest.RunnerConformance(t, chattest.RunnerHarness{
 		New: func(t *testing.T) chat.Runner {
 			e := newACPEnv(t)
@@ -223,7 +212,7 @@ func TestACPRunnerConformance(t *testing.T) {
 				Cwd:        e.workspace,
 				ClientInfo: &acp.Implementation{Name: "nanite-acp-test", Version: "0"},
 				Start: func(context.Context) (acp.Transport, error) {
-					cmd := exec.Command(bin, "acp") // #nosec G204 -- the binary this test built.
+					cmd := exec.Command(bin, "acp") // #nosec G204 -- this test binary, run as nanite.
 					cmd.Env = append(os.Environ(), e.env...)
 					cmd.Stderr = os.Stderr
 					p, err := acp.StartProcess(cmd)
@@ -274,7 +263,7 @@ func (c *acpHookClient) RequestPermission(_ context.Context, req acp.RequestPerm
 // The client rejects it and the file is not written. Without the hook the
 // same turn writes the file unasked.
 func TestACPHookAskIsAPermissionRequest(t *testing.T) {
-	bin := builtNanite(t)
+	bin := testNanite(t)
 	for _, withHook := range []bool{true, false} {
 		t.Run(fmt.Sprintf("hook=%v", withHook), func(t *testing.T) {
 			e := newACPEnv(t)
@@ -294,7 +283,7 @@ func TestACPHookAskIsAPermissionRequest(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(e.workspace, ".nanite", "settings.json"), b, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command(bin, "acp") // #nosec G204 -- the binary this test built.
+			cmd := exec.Command(bin, "acp") // #nosec G204 -- this test binary, run as nanite.
 			cmd.Env = append(os.Environ(), e.env...)
 			cmd.Dir = e.workspace
 			cmd.Stderr = os.Stderr

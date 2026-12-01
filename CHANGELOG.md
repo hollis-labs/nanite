@@ -14,7 +14,7 @@
   `"onError": "open"|"closed"` key; one without it, or of another type (`http`, ...), is a
   configuration error and Nanite does not start. Trace records fill `hooks_run`. New
   `agent.Options.Hooks` and `agent.Hook`. See [docs/hooks.md](docs/hooks.md).
-- Requires `github.com/hollis-labs/libs/harness/core` directly, at the version the Substrate BOM
+- Nanite now imports `github.com/hollis-labs/libs/harness/core` itself (main already required it; no version change), still at the version the Substrate BOM
   pins (v0.17.1-0.20261119210534-e787671699c2).
 - **`nanite acp`: Nanite as an ACP agent.** Serves the Agent Client Protocol (v1) on stdio with
   `github.com/hollis-labs/libs/agent/acp`. Each session is a chat conversation on `chatrunner`;

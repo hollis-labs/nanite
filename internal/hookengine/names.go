@@ -50,6 +50,9 @@ func NaniteInput(tool string, in map[string]any) map[string]any {
 	return rename(in, back)
 }
 
+// rename returns in with the keys in keys renamed. If a renamed key lands on
+// a name in already holds (a rewritten input with both path and file_path),
+// the renamed one wins, so the result does not depend on map order.
 func rename(in map[string]any, keys map[string]string) map[string]any {
 	if in == nil {
 		return map[string]any{}
@@ -59,10 +62,14 @@ func rename(in map[string]any, keys map[string]string) map[string]any {
 	}
 	out := make(map[string]any, len(in))
 	for k, v := range in {
-		if n, ok := keys[k]; ok {
-			k = n
+		if _, ok := keys[k]; !ok {
+			out[k] = v
 		}
-		out[k] = v
+	}
+	for k, v := range in {
+		if n, ok := keys[k]; ok {
+			out[n] = v
+		}
 	}
 	return out
 }

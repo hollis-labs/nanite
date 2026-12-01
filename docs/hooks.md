@@ -115,7 +115,7 @@ equivalent tool: `bash` is `Bash` with `{"command": ...}`, `read_file` is `Read`
 `todo_write` `TodoWrite`, `subtask` `Task`; the file tools' `path`, `old` and `new` are
 `file_path`, `old_string` and `new_string`. Other tools (MCP tools, Nanite's own) keep Nanite's
 names, which is also what a matcher matches. A hook's `updatedInput` is in the same vocabulary
-and is mapped back.
+and is mapped back. If an `updatedInput` has both `file_path` and `path`, `file_path` wins.
 
 ### Output
 

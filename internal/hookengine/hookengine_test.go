@@ -269,6 +269,15 @@ func TestPrecedenceAndOrder(t *testing.T) {
 	}
 }
 
+func TestNaniteInputCollisionIsDeterministic(t *testing.T) {
+	for range 50 {
+		got := NaniteInput("read_file", map[string]any{"path": "old", "file_path": "new"})
+		if !reflect.DeepEqual(got, map[string]any{"path": "new"}) {
+			t.Fatalf("got %v", got)
+		}
+	}
+}
+
 func TestClaudeNamesAndInput(t *testing.T) {
 	if ClaudeName("bash") != "Bash" || ClaudeName("edit_file") != "Edit" || ClaudeName("mcp__s__t") != "mcp__s__t" || ClaudeName("todo_write") != "TodoWrite" {
 		t.Fatal("names")

@@ -26,6 +26,10 @@ import (
 // Nanite's rules, deny stops it with Conduit's reason, and a rewrite runs
 // Conduit's replacement command instead, with Conduit's note to the model.
 //
+// The deny case is `shred /dev/sdz`: Nanite's shell denylist (v2) allows it and
+// Conduit's floor denies it (deny-device-write). A command both refuse, such as
+// `curl ... | sh`, would be stopped before PreToolUse and never reach the hook.
+//
 // NANITE_CONDUIT_CAPTURE=<dir> writes the JSON Nanite sends to
 // <dir>/<case>.input.json, to record new replies from; the hook then blocks
 // every call, so no command runs.

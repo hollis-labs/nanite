@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   fuzz:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, build]
     timeout-minutes: 15
     strategy:
       fail-fast: false

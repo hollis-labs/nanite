@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   fuzz:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, build]
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -35,6 +35,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: false   # self-hosted: the module cache persists on the builder
       - name: fuzz ${{ matrix.target.name }}
         run: go test -run '^$' -fuzz '^${{ matrix.target.name }}$' -fuzztime 60s ${{ matrix.target.pkg }}
       - name: keep the failing input

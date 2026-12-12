@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, build]
     defaults:
       run:
         working-directory: .
@@ -25,6 +25,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: false   # self-hosted: the module cache persists on the builder
       - name: lint
         run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4 run
       - run: go vet ./...
@@ -52,13 +53,14 @@ jobs:
         run: go run github.com/hollis-labs/substrate/cmd/substrate scan-public --ref HEAD
   test-macos:
     # Hosted macOS runner (free for this public repo): the Linux job only cross-compiles darwin.
-    runs-on: macos-15
+    runs-on: [self-hosted, mac]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: false   # self-hosted: the module cache persists on the builder
       - run: go test -race -count=1 ./...
       - name: registryagent lock is stable under repetition
         run: go test -race -run TestConcurrentMaterializersPublishOnce -count=50 ./registryagent/

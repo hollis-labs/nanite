@@ -273,7 +273,7 @@ func (c *Client) buildMessageParams(in llmtypes.ChatRequest, model string, inter
 	plan := planCacheMarkersWithHints(in, c.effectiveCacheHints(in))
 	params := sdk.MessageNewParams{
 		Model:     model,
-		MaxTokens: resolveMaxTokens(in),
+		MaxTokens: c.resolveMaxTokens(in),
 		Messages:  c.buildMessages(in.Messages, plan),
 	}
 	if sys := c.buildSystemBlocks(in, plan); len(sys) > 0 {

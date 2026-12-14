@@ -442,11 +442,41 @@ func TestResolveModel(t *testing.T) {
 }
 
 func TestResolveMaxTokens_FallsBack(t *testing.T) {
-	if got := resolveMaxTokens(llmtypes.ChatRequest{MaxTokens: 100}); got != 100 {
+	c := New()
+	if got := c.resolveMaxTokens(llmtypes.ChatRequest{MaxTokens: 100}); got != 100 {
 		t.Fatalf("explicit max_tokens not preserved: %d", got)
 	}
-	if got := resolveMaxTokens(llmtypes.ChatRequest{}); got != DefaultMaxTokens {
-		t.Fatalf("expected default max tokens, got %d", got)
+	if got := c.resolveMaxTokens(llmtypes.ChatRequest{Model: "claude-sonnet-5-5"}); got != DefaultMaxTokens || DefaultMaxTokens != 32768 {
+		t.Fatalf("expected default max tokens 32768, got %d", got)
+	}
+	// A model known to allow less gets its own limit.
+	for model, want := range map[string]int64{"claude-opus-4-1-20250805": 32000, "claude-opus-4-20250514": 32000, "claude-3-5-haiku-20241022": 8192,
+		"claude-3-haiku-20240307": 4096, "claude-opus-4-5": 32768, "claude-sonnet-4-5": 32768} {
+		if got := c.resolveMaxTokens(llmtypes.ChatRequest{Model: model}); got != want {
+			t.Errorf("%s: %d, want %d", model, got, want)
+		}
+	}
+	// max_output_tokens_fallback replaces the default, still lowered for a
+	// model known to allow less.
+	c.SetMaxTokensFallback(64000)
+	if got := c.resolveMaxTokens(llmtypes.ChatRequest{Model: "claude-sonnet-5-5"}); got != 64000 {
+		t.Fatalf("configured fallback: %d", got)
+	}
+	if got := c.resolveMaxTokens(llmtypes.ChatRequest{Model: "claude-3-5-sonnet-20241022"}); got != 8192 {
+		t.Fatalf("configured fallback for an older model: %d", got)
+	}
+}
+
+func TestSetRateLimitTPMReseedsTheTracker(t *testing.T) {
+	c := New()
+	before := c.RateTracker
+	c.SetRateLimitTPM(0)
+	if c.RateTracker != before {
+		t.Fatal("zero replaced the tracker")
+	}
+	c.SetRateLimitTPM(400_000)
+	if c.RateTracker == before || c.RateTracker == nil {
+		t.Fatal("the tracker was not reseeded")
 	}
 }
 
@@ -576,16 +606,21 @@ func TestBuildMessages_DropsContentlessMessages(t *testing.T) {
 // CW-20260929-0012 #1: the model's real output limit replaces the flat cap.
 
 // Non-streaming requests must stay under the SDK's ten-minute rule, so an unset
-// value is capped at the fallback even when the model allows far more.
+// value is capped at 16,384 even when the model and the fallback allow more.
 func TestNonStreamingRequest_CapsUnsetMaxTokens(t *testing.T) {
-	if got := nonStreamingRequest(llmtypes.ChatRequest{Model: "claude-opus-5"}).MaxTokens; got != DefaultMaxTokens {
-		t.Errorf("unset: got %d, want %d", got, DefaultMaxTokens)
+	c := New()
+	if got := c.nonStreamingRequest(llmtypes.ChatRequest{Model: "claude-opus-5"}).MaxTokens; got != nonStreamingMaxTokens {
+		t.Errorf("unset: got %d, want %d", got, nonStreamingMaxTokens)
 	}
-	if got := nonStreamingRequest(llmtypes.ChatRequest{Model: "claude-opus-5", MaxTokens: 50}).MaxTokens; got != 50 {
+	if got := c.nonStreamingRequest(llmtypes.ChatRequest{Model: "claude-opus-5", MaxTokens: 50}).MaxTokens; got != 50 {
 		t.Errorf("explicit: got %d, want 50", got)
 	}
-	if got := nonStreamingRequest(llmtypes.ChatRequest{Model: "no-such-model-xyz"}).MaxTokens; got != DefaultMaxTokens {
+	if got := c.nonStreamingRequest(llmtypes.ChatRequest{Model: "no-such-model-xyz"}).MaxTokens; got != nonStreamingMaxTokens {
 		t.Errorf("unknown: got %d", got)
+	}
+	c.SetMaxTokensFallback(4000)
+	if got := c.nonStreamingRequest(llmtypes.ChatRequest{Model: "claude-opus-5"}).MaxTokens; got != 4000 {
+		t.Errorf("a lower fallback: got %d", got)
 	}
 }
 

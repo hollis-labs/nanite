@@ -29,7 +29,7 @@ func hookSet(t *testing.T, scripts map[hooks.Event]string) *hookengine.Set {
 		hs = append(hs, hooks.Hook{Name: hookengine.Name(event, "", p), Event: event, Kind: hooks.KindCommand, Command: "/bin/sh",
 			CommandArgs: []string{"-c", p}, Timeout: 10 * time.Second, OnError: hooks.OnErrorClosed, AdditionalContextLimit: hookengine.ContextLimit})
 	}
-	s, err := hookengine.New(hs, t.TempDir())
+	s, err := hookengine.New(hs, t.TempDir(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

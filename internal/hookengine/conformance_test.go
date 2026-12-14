@@ -33,7 +33,7 @@ func TestConformance(t *testing.T) {
 			if err := os.WriteFile(h.Command, c.Script, 0o700); err != nil { // #nosec G306 -- an executable hook script in the test's temp dir
 				t.Fatal(err)
 			}
-			set, err := New([]hooks.Hook{h}, t.TempDir())
+			set, err := New([]hooks.Hook{h}, t.TempDir(), 0)
 			if err != nil {
 				t.Fatal(err)
 			}

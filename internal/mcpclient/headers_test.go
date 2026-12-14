@@ -38,7 +38,7 @@ func TestTurnHeadersOnReusedMCPConnection(t *testing.T) {
 				handler.ServeHTTP(w, r)
 			}))
 			defer srv.Close()
-			c := New(t.TempDir(), nil, redact.NewScope(), slog.Default(), nil)
+			c := New(t.TempDir(), nil, redact.NewScope(), slog.Default(), nil, Limits{})
 			defer c.Close()
 			cfg := agentdir.MCPConfig{Servers: map[string]agentdir.MCPServer{"fixture": {Type: transport, URL: srv.URL}}}
 			for _, value := range []string{"alpha", "beta", ""} {
@@ -112,7 +112,7 @@ func TestConcurrentTurnHeadersExcludeMCPConnectionRequests(t *testing.T) {
 				handler.ServeHTTP(w, r)
 			}))
 			defer srv.Close()
-			c := New(t.TempDir(), nil, redact.NewScope(), slog.Default(), nil)
+			c := New(t.TempDir(), nil, redact.NewScope(), slog.Default(), nil, Limits{})
 			defer c.Close()
 			cfg := agentdir.MCPConfig{Servers: map[string]agentdir.MCPServer{"fixture": {Type: transport, URL: srv.URL, Headers: map[string]string{"x-static": "host"}}}}
 			alpha, cancel := context.WithCancel(station.WithHeaders(t.Context(), map[string]string{"X-Profile": "alpha", "X-Static": "turn-alpha"}))

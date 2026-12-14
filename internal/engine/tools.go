@@ -55,7 +55,7 @@ func (x *execution) prepareTools(host, mcp []tools.Tool, skillCatalog skills.Cat
 	}
 	roots := x.engine.cfg.WorkspaceRoots
 	if len(roots) > 0 {
-		catalog = append(catalog, selftools.Bash(shell.Plain{}, roots[0], x.definition.Runtime.Env))
+		catalog = append(catalog, selftools.Bash(shell.Plain{}, roots[0], x.definition.Runtime.Env, x.engine.bashLimits()))
 	}
 
 	for _, item := range []struct {
@@ -289,7 +289,7 @@ func (x *execution) callTools(ctx context.Context, calls []llmtypes.ToolUseBlock
 		}
 
 		if call.Name == "bash" || call.Name == "background_start" {
-			if _, err := selftools.ParseBash(raw); err != nil {
+			if _, err := selftools.ParseBash(raw, x.engine.bashLimits()); err != nil {
 				results[i].Content = x.engine.scrub.Text(err.Error())
 				continue
 			}

@@ -5,6 +5,7 @@ package anthropic
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,18 +18,25 @@ import (
 	llmcontracts "github.com/hollis-labs/libs/llm/core/llmcontracts"
 	llmtypes "github.com/hollis-labs/libs/llm/core/llmtypes"
 
+	"github.com/hollis-labs/nanite/internal/limits"
 	"github.com/hollis-labs/nanite/internal/provider/station"
 )
 
 // DefaultMaxTokens is the max_tokens used when ChatRequest.MaxTokens is unset
-// and the model's real output limit is unknown, and the ceiling for an unset
-// value on the non-streaming Complete path.
-const DefaultMaxTokens = 16384 // fallback when the model's output limit is unknown
+// and the model's real output limit is not known to be lower. The agent's max_output_tokens_fallback replaces it (SetMaxTokensFallback),
+// and a model whose output limit is known to be lower gets that limit.
+const DefaultMaxTokens = limits.DefaultMaxOutputTokensFallback
+
+// nonStreamingMaxTokens bounds an unset max_tokens on the non-streaming
+// Complete path: the SDK refuses a non-streaming request whose max_tokens
+// implies more than ten minutes of output (about 21,000 tokens).
+const nonStreamingMaxTokens = 16384
 
 // DefaultRateLimitTPM seeds the TokenRateTracker before the first calibrated
 // response. Picked to match the deleted hand-rolled adapter so pre-launch
 // behavior under no-key/no-response conditions is unchanged.
-const DefaultRateLimitTPM = 50000
+// SetRateLimitTPM replaces it.
+const DefaultRateLimitTPM = limits.DefaultRateLimitTPM
 
 // DefaultBreakerThreshold trips the circuit after this many consecutive
 // failures. Mirrors the value used by the deleted adapter.
@@ -73,6 +81,26 @@ type Client struct {
 	// gw is set for a Station gateway provider (SetGateway); rebuildSDK
 	// applies it so a key set never drops the base URL or headers.
 	gw *station.Settings
+	// maxTokensFallback replaces DefaultMaxTokens when positive.
+	maxTokensFallback int
+}
+
+// SetMaxTokensFallback sets the max_tokens sent when a request sets none and
+// the model's own limit is not known to be lower; n <= 0 keeps
+// DefaultMaxTokens. Call it before the client is used.
+func (c *Client) SetMaxTokensFallback(n int) { c.maxTokensFallback = n }
+
+// SetRateLimitTPM reseeds the input tokens-per-minute tracker with tpm until
+// a response reports the real limit; tpm <= 0 is ignored. Call it before the
+// client is used.
+func (c *Client) SetRateLimitTPM(tpm int) {
+	if tpm <= 0 {
+		return
+	}
+	c.keyMu.Lock()
+	defer c.keyMu.Unlock()
+	c.RateTracker = llmcontracts.NewTokenRateTracker(tpm)
+	c.rebuildSDK()
 }
 
 // StatusCallback is the optional pacing-wait progress reporter shape.
@@ -339,18 +367,47 @@ func resolveModel(req llmtypes.ChatRequest) (string, error) {
 	return req.Model, nil
 }
 
-// resolveMaxTokens uses the request limit when set and the adapter default otherwise.
-func resolveMaxTokens(req llmtypes.ChatRequest) int64 {
+// resolveMaxTokens uses the request limit when set; otherwise the fallback
+// (SetMaxTokensFallback, else DefaultMaxTokens), lowered to the model's own
+// output limit when that is known to be lower.
+func (c *Client) resolveMaxTokens(req llmtypes.ChatRequest) int64 {
 	if req.MaxTokens > 0 {
 		return int64(req.MaxTokens)
 	}
-	return DefaultMaxTokens
+	n := DefaultMaxTokens
+	if c != nil && c.maxTokensFallback > 0 {
+		n = c.maxTokensFallback
+	}
+	if known := knownMaxOutput(req.Model); known > 0 {
+		n = min(n, known)
+	}
+	return int64(n)
 }
 
+// knownMaxOutput is the output limit of an older Claude model whose limit is
+// below DefaultMaxTokens, or 0 when it is not one of them. Newer models
+// accept at least DefaultMaxTokens.
+func knownMaxOutput(model string) int {
+	m := strings.ToLower(model)
+	switch {
+	case strings.Contains(m, "claude-3-haiku"), strings.Contains(m, "claude-3-opus"), strings.Contains(m, "claude-3-sonnet"):
+		return 4096
+	case strings.Contains(m, "claude-3-5-"):
+		return 8192
+	case strings.Contains(m, "claude-opus-4-0"), strings.Contains(m, "claude-opus-4-1"), strings.Contains(m, "claude-opus-4@"),
+		strings.Contains(m, "claude-4-opus"), regexpOpus4Dated.MatchString(m):
+		return 32000
+	}
+	return 0
+}
+
+// regexpOpus4Dated matches claude-opus-4-YYYYMMDD (Claude Opus 4).
+var regexpOpus4Dated = regexp.MustCompile(`claude-opus-4-\d{8}`)
+
 // nonStreamingRequest bounds an unset MaxTokens for the non-streaming path.
-func nonStreamingRequest(req llmtypes.ChatRequest) llmtypes.ChatRequest {
+func (c *Client) nonStreamingRequest(req llmtypes.ChatRequest) llmtypes.ChatRequest {
 	if req.MaxTokens <= 0 {
-		req.MaxTokens = int(min(resolveMaxTokens(req), DefaultMaxTokens))
+		req.MaxTokens = int(min(c.resolveMaxTokens(req), nonStreamingMaxTokens))
 	}
 	return req
 }

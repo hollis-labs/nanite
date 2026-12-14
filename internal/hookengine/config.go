@@ -12,11 +12,13 @@ import (
 	"time"
 
 	hooks "github.com/hollis-labs/libs/harness/core/interception/hooks"
+
+	"github.com/hollis-labs/nanite/internal/limits"
 )
 
-// DefaultTimeout is a hook's timeout when its entry gives none: Claude Code's
-// default for command hooks.
-const DefaultTimeout = 60 * time.Second
+// DefaultTimeout is a hook's timeout when its entry gives none and the agent
+// sets no hook_timeout: Claude Code's default for command hooks.
+const DefaultTimeout = limits.DefaultHookTimeout
 
 // ContextLimit bounds each hook's additionalContext, in bytes (Claude Code
 // caps hook output injected into the context at 10,000 characters).
@@ -104,7 +106,8 @@ func fromClaude(event hooks.Event, matcher string, e claudeEntry) (hooks.Hook, e
 	if err != nil {
 		return hooks.Hook{}, err
 	}
-	timeout := DefaultTimeout
+	// No timeout leaves zero: New fills it with the agent's hook_timeout.
+	var timeout time.Duration
 	if e.Timeout != nil {
 		secs := *e.Timeout
 		if secs <= 0 || math.IsNaN(secs) || secs > 24*3600 {
@@ -165,7 +168,7 @@ func Resolve(managed, user, project [][]hooks.Hook) ([]hooks.Hook, error) {
 		return nil, err
 	}
 	for _, h := range resolved {
-		if err := h.Validate(); err != nil {
+		if err := withTimeout(h, DefaultTimeout).Validate(); err != nil {
 			return nil, err
 		}
 	}
@@ -188,4 +191,12 @@ func flatten(files [][]hooks.Hook) []hooks.Hook {
 		}
 	}
 	return out
+}
+
+// withTimeout gives h the timeout d when its own is zero (its entry set none).
+func withTimeout(h hooks.Hook, d time.Duration) hooks.Hook {
+	if h.Timeout == 0 {
+		h.Timeout = d
+	}
+	return h
 }

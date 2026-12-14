@@ -239,7 +239,7 @@ func (x *execution) rewriteCall(ctx context.Context, t tools.Tool, call llmtypes
 		err = x.validators[t.Name].Validate(ctx, input)
 	}
 	if err == nil && (t.Name == "bash" || t.Name == "background_start") {
-		_, err = selftools.ParseBash(raw)
+		_, err = selftools.ParseBash(raw, x.engine.bashLimits())
 	}
 	if err != nil {
 		return call, raw, "denied: a hook replaced the input with one that is not valid for " + t.Name + ": " + x.engine.scrub.Text(err.Error())

@@ -11,6 +11,7 @@ import (
 
 	"github.com/hollis-labs/libs/core/panics"
 	"github.com/hollis-labs/nanite/internal/events"
+	"github.com/hollis-labs/nanite/internal/limits"
 	"github.com/hollis-labs/nanite/internal/permission"
 )
 
@@ -32,7 +33,7 @@ import (
 
 // DefaultAskWait bounds how long a relayed ask waits, in total, for the root
 // conversation to have a running turn.
-const DefaultAskWait = 30 * time.Minute
+const DefaultAskWait = limits.DefaultAskWait
 
 // errRootEnded is the cause given to an ask's context when the root run it
 // was relayed to ends before the ask is answered.

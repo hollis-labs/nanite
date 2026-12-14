@@ -748,7 +748,7 @@ func TestSubtaskWaitingForASlotSaysSo(t *testing.T) {
 		}}); err != nil {
 		t.Fatal(err)
 	}
-	e.children = subagent.NewLimit(1)
+	e.children = subagent.NewLimit(1, 0)
 	run, err := e.Send(t.Context(), id, Input{Text: "go"})
 	if err != nil {
 		t.Fatal(err)
@@ -868,7 +868,7 @@ func waitingClosed(run *Run) (waiting, closed map[string]bool) {
 func TestWaitingSubtaskCancelledGetsAFinalStatus(t *testing.T) {
 	p := &routedProvider{root: fake.New(fanOut("worker", "queued"), fake.Text("never")), children: map[string]*fake.Provider{"queued": fake.New(returnCall("ok", "q"))}}
 	e, _, id := setupEngine(t, p, "")
-	e.children = subagent.NewLimit(1)
+	e.children = subagent.NewLimit(1, 0)
 	hold, err := e.children.Acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -919,7 +919,7 @@ func TestWaitingSubtaskRefusedGetsAFinalStatus(t *testing.T) {
 	p := &routedProvider{root: fake.New(fanOut("lead", "la", "lb"), fake.Text("root never")), children: children}
 	e, _, id := setupEngine(t, p, "")
 	writeVariant(t, e.cfg.Dir, "lead", "---\ncan_spawn: true\n---\nYou lead.\n")
-	e.children, e.leads = subagent.NewLimit(1), subagent.NewLimit(1)
+	e.children, e.leads = subagent.NewLimit(1, 0), subagent.NewLimit(1, 0)
 	e.cfg.TurnTokenBudget = 1000
 	run, err := e.Send(t.Context(), id, Input{Text: "go"})
 	if err != nil {

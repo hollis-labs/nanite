@@ -521,7 +521,7 @@ not marked read-only: its child may write, but each child runs in its own
 conversation and its approvals reach the owner one at a time.
 
 Subtasks share two agent-wide limits, each `Options.SubtaskLimit` slots
-(else `runtime.subtask_limit` in `host.yaml`; default 4, at most 8, and a
+(else `runtime.subtask_limit` in `host.yaml`; default 4, at most `subtask_limit_max`, 8 unless set, and a
 `host.yaml` value above 8 is refused when the agent opens), across every
 conversation: one for leads (a
 `can_spawn` variant started at depth 1) and one for every other subtask. A
@@ -634,7 +634,7 @@ notice tells the root conversation that an ask is waiting (it is withdrawn if
 the ask ends before a turn shows it), and the ask is put to the root's next
 turn. An ask still open when a turn ends, that nobody
 answered, is asked again on the next turn. After `Options.SubtaskAskWait`
-(default 30 minutes) in total without a root turn to ask on, the ask ends
+(`ask_wait`, default 30 minutes) in total without a root turn to ask on, the ask ends
 denied with reason `unanswered`. It also ends when the subtask is cancelled or
 reaches its wall budget.
 

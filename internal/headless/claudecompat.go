@@ -197,7 +197,7 @@ func NewPromptGate(name string, servers agentdir.MCPConfig, dir string, resolver
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &PromptGate{name: name, server: server, cfg: cfg, client: mcpclient.New(dir, resolver, nil, logger, nil)}, nil
+	return &PromptGate{name: name, server: server, cfg: cfg, client: mcpclient.New(dir, resolver, nil, logger, nil, mcpclient.Limits{})}, nil
 }
 
 // tool connects to the server once and finds the tool.

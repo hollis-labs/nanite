@@ -87,7 +87,8 @@ means a turn has no step limit, only a runaway ceiling of 10,000 model steps
 (stop reason `step_ceiling`); a positive value stops the turn after that many
 steps (stop reason `max_steps`). `subtask_limit`
 is how many subtasks run at once, separately for leads and other subtasks
-(default 4, at most 8; a higher value is refused when the agent opens).
+(default 4, at most `subtask_limit_max`, 8 unless set; a higher value is
+refused when the agent opens).
 `turn_token_budget` is a token ceiling a turn shares with its subtasks (zero
 is unlimited). `subtask_result_cap` caps a subtask's result in tokens (zero
 means about 5,900, the most one tool result shows in full). `compact_at` is the request size in tokens at which the root conversation
@@ -97,12 +98,61 @@ how much of the end of the conversation a compaction keeps whole, by turns
 `compact_prompt` replaces the summary prompt; `compact_input_tokens` bounds a
 summary call's input (zero means 100,000). `idle_timeout` is how long a
 model stream may send nothing before the turn gives up, as a Go duration
-(default `90s`). These are read when the agent opens. An embedding
+(default `600s`). These are read when the agent opens. An embedding
 host's non-zero `agent.Options` value wins over these (`CompactAt`,
 `CompactKeepTokens`, `CompactionPrompt`, `CompactionInputTokens`,
 `IdleTimeout`). `env` supplies
 literal values to both foreground and background Bash. Use shell variable
 names and keep credentials out of this file.
+
+### Timeouts and caps
+
+Every timeout or cap that can stop an agent has a key, so a profile can
+change it without a new build. Each resolves in the same order: a non-zero
+`agent.Options` field, then `host.yaml`'s `runtime` key, then the key in
+`agent.md`'s `dev.hollis-labs.nanite/runtime` extension, then the default.
+Zero or unset means "not set here". Negative values, unknown keys and values
+that contradict each other (`bash_timeout` above `bash_max_timeout`,
+`subtask_limit` above `subtask_limit_max`) are refused when the agent opens
+and by `nanite validate`.
+
+`host.yaml` has only `idle_timeout` and `subtask_limit` of these today: its
+`runtime` keys belong to libs `agent/agentdir`, which refuses keys it does not
+know. Set the others in `agent.md`:
+
+```yaml
+extensions:
+  dev.hollis-labs.nanite/runtime:
+    version: "1"
+    area: harness_profile
+    data:
+      idle_timeout: 15m
+      bash_timeout: 20m
+      bash_max_timeout: 2h
+      mcp_call_timeout: 10m
+      max_output_tokens_fallback: 64000
+```
+
+| Key | `agent.Options` | Default | What it bounds |
+|---|---|---|---|
+| `idle_timeout` (also host.yaml) | `IdleTimeout` | `600s` | How long a model stream may send nothing before the turn fails as stalled. |
+| `bash_timeout` | `BashTimeout` | `600s` | A `bash` or `background_start` command when the call gives no `timeout_seconds`. Whole seconds. |
+| `bash_max_timeout` | `BashMaxTimeout` | `3600s` | The most `timeout_seconds` a call may ask for (the tool schema's maximum). Whole seconds. |
+| `mcp_call_timeout` | `MCPCallTimeout` | `300s` | One MCP tool call, and an HTTP MCP server's requests. |
+| `mcp_list_timeout` | `MCPListTimeout` | `30s` | Listing one MCP server's tools, starting a stdio server included. |
+| `mcp_max_response_bytes` | `MCPMaxResponseBytes` | 1048576 | One MCP response; a longer tool result is truncated. |
+| `hook_timeout` | `HookTimeout` | `60s` | A hook whose entry gives no `timeout`. |
+| `ask_wait` | `SubtaskAskWait` | `30m` | How long a subtask's relayed approval or question waits, in total, for a root turn to be asked on. |
+| `max_output_tokens_fallback` | `MaxOutputTokensFallback` | 32768 | The Anthropic adapter's `max_tokens` when `max_output_tokens` is unset. A Claude model known to allow less gets its own limit (Claude 3: 4,096; Claude 3.5: 8,192; Claude Opus 4 and 4.1: 32,000). A non-streaming call (`Complete`) stays at 16,384 at most, which the SDK requires. |
+| `rate_limit_tpm` | `RateLimitTPM` | 50000 | The Anthropic adapter's input tokens per minute until a response reports the real limit. |
+| `subtask_limit` (also host.yaml) | `SubtaskLimit` | 4 | Subtasks at once, separately for leads and others. With only `subtask_limit_max` set lower, the default drops to it. |
+| `subtask_limit_max` | `SubtaskLimitMax` | 8 | The most `subtask_limit` may be. |
+
+Durations are Go durations (`90s`, `10m`, `2h`); the others are whole
+numbers. Nanite 0.21 and earlier used a 90-second idle timeout, a 120-second
+default and 600-second maximum Bash timeout, a 60-second MCP call timeout and
+a 16,384-token output fallback, none of them configurable except
+`idle_timeout` and `subtask_limit`.
 
 ### Provider credentials and gateway
 

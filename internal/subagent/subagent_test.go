@@ -9,7 +9,7 @@ import (
 )
 
 func TestLimitWaitsForASlot(t *testing.T) {
-	limit := NewLimit(0)
+	limit := NewLimit(0, 0)
 	var releases []func()
 	for range 4 {
 		release, err := limit.Acquire(t.Context())
@@ -48,7 +48,7 @@ func TestLimitWaitsForASlot(t *testing.T) {
 }
 
 func TestWaitingEndsWithItsContext(t *testing.T) {
-	limit := NewLimit(1)
+	limit := NewLimit(1, 0)
 	hold, _ := limit.TryAcquire()
 	defer hold()
 	ctx, cancel := context.WithCancelCause(t.Context())
@@ -64,7 +64,7 @@ func TestTryAcquireRefusesClearly(t *testing.T) {
 		n    int
 		want string
 	}{{1, "1 subtask is already running"}, {4, "4 subtasks are already running"}} {
-		limit := NewLimit(tc.n)
+		limit := NewLimit(tc.n, 0)
 		for range tc.n {
 			if _, err := limit.TryAcquire(); err != nil {
 				t.Fatal(err)
@@ -77,10 +77,10 @@ func TestTryAcquireRefusesClearly(t *testing.T) {
 	}
 }
 
-func TestLimitIsConfigurableUpToEight(t *testing.T) {
-	for _, tc := range []struct{ set, want int }{{0, 4}, {-1, 4}, {2, 2}, {8, 8}, {20, 8}} {
-		if got := cap(NewLimit(tc.set)); got != tc.want {
-			t.Errorf("NewLimit(%d) holds %d, want %d", tc.set, got, tc.want)
+func TestLimitIsConfigurableUpToItsMax(t *testing.T) {
+	for _, tc := range []struct{ set, most, want int }{{0, 0, 4}, {-1, 0, 4}, {2, 0, 2}, {8, 0, 8}, {20, 0, 8}, {20, 32, 20}, {40, 32, 32}, {0, 2, 2}} {
+		if got := cap(NewLimit(tc.set, tc.most)); got != tc.want {
+			t.Errorf("NewLimit(%d, %d) holds %d, want %d", tc.set, tc.most, got, tc.want)
 		}
 	}
 }

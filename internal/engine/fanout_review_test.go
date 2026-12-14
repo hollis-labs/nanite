@@ -74,7 +74,7 @@ func TestReturnedResultSurvivesTheBudgetCancel(t *testing.T) {
 func TestCancelWhileWaitingForASlot(t *testing.T) {
 	p := &routedProvider{root: fake.New(fanOut("worker", "queued"), fake.Text("never")), children: map[string]*fake.Provider{"queued": fake.New(returnCall("ok", "q"))}}
 	e, db, id := setupEngine(t, p, "")
-	e.children = subagent.NewLimit(1)
+	e.children = subagent.NewLimit(1, 0)
 	hold, err := e.children.Acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func TestAWaitingSubtaskDoesNotBlockARelayedAsk(t *testing.T) {
 	p := &routedProvider{root: fake.New(fanOut("worker", "a", "b"), fake.Text("parent done")),
 		children: map[string]*fake.Provider{"a": fake.New(callAs("deploy", "ca"), returnCall("ok", "a")), "b": fake.New(callAs("deploy", "cb"), returnCall("ok", "b"))}}
 	e, db, id := setupEngine(t, p, "")
-	e.children = subagent.NewLimit(1)
+	e.children = subagent.NewLimit(1, 0)
 	ran := askedTool(t, e)
 	e.cfg.Gate = &recordingGate{decide: func(ctx context.Context, req permission.PermissionRequest) permission.PermissionDecision {
 		time.Sleep(100 * time.Millisecond)

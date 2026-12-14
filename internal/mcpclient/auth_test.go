@@ -41,7 +41,7 @@ func TestWardenAuthAndCorrelationOnMCPHTTPRequests(t *testing.T) {
 
 	auth := &Auth{Principal: "agent:test", Warden: src, Servers: map[string]authored.MCPIdentity{
 		"gateway": {Audience: "mcp-gateway", Scopes: []string{"mcp.profile.standard"}, Correlation: true}}}
-	c := New(t.TempDir(), nil, redact.NewScope(), slog.Default(), auth)
+	c := New(t.TempDir(), nil, redact.NewScope(), slog.Default(), auth, Limits{})
 	cfg, err := c.resolve(t.Context(), "gateway", agentdir.MCPServer{Type: "http", URL: mcpSrv.URL, Headers: map[string]string{"X-Team": "nanite"}})
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/hollis-labs/nanite/internal/limits"
 )
 
 // Fuzz targets for the file and shell self-tools: model-supplied input must
@@ -164,7 +166,7 @@ func FuzzWorkspaceMutate(f *testing.F) {
 }
 
 // FuzzParseBash: an accepted bash call has a non-blank command and a timeout
-// within [1s, 600s].
+// within [1s, the default largest timeout].
 func FuzzParseBash(f *testing.F) {
 	for _, s := range []string{
 		``, `null`, `{}`, `[]`, `{"command":""}`, `{"command":"   "}`, `{"command":"ls","timeout_seconds":null}`,
@@ -175,14 +177,14 @@ func FuzzParseBash(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		in, err := ParseBash(json.RawMessage(raw))
+		in, err := ParseBash(json.RawMessage(raw), BashLimits{})
 		if err != nil {
 			return
 		}
 		if strings.TrimSpace(in.Command) == "" {
 			t.Fatal("blank command accepted")
 		}
-		if timeout := in.ShellCommand("/", nil).Timeout; timeout < time.Second || timeout > 600*time.Second {
+		if timeout := in.ShellCommand("/", nil, BashLimits{}).Timeout; timeout < time.Second || timeout > limits.DefaultBashMaxTimeout {
 			t.Fatalf("timeout %v accepted", timeout)
 		}
 	})

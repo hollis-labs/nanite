@@ -58,8 +58,10 @@ type Options struct {
 	// Zero uses host.yaml; negative values are rejected.
 	MaxOutputTokens int
 	// MaxSteps overrides runtime.max_steps when positive. Zero uses
-	// host.yaml (50 by default); negative values are rejected. A limit
-	// permits one additional tool-less closing reply.
+	// host.yaml, where an unset or zero max_steps means no step limit (only
+	// the engine's runaway ceiling of 10,000 steps, stop reason
+	// "step_ceiling"); negative values are rejected. A limit permits one
+	// additional tool-less closing reply.
 	MaxSteps int
 	// Dir is the required authored agent directory.
 	Dir string

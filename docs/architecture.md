@@ -497,8 +497,10 @@ variant may allow MCP tools explicitly, for example `tools.allow:
 ["read_file", "mcp__notes__search"]`.
 
 Budgets only narrow. `budgets.steps` lowers the agent's `max_steps` and never
-raises it. A child that spends a budget ends with status `limit` and the
-reason: `max_steps`, `token_budget` or `wall_time`. The token budget counts
+raises it; when the agent sets no `max_steps`, `budgets.steps` is the child's
+limit. A child that spends a budget ends with status `limit` and the
+reason: `max_steps`, `token_budget` or `wall_time` (or `step_ceiling` for a
+child with no step limit that reached the 10,000-step runaway ceiling). The token budget counts
 input, output, cache-read and cache-write tokens, checked between steps; a
 lead's spend includes the usage of the children it has finished. The wall
 budget is a deadline on the child, so it also stops a step in progress.

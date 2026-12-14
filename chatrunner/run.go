@@ -259,7 +259,7 @@ func usage(scope chatstream.UsageScope, u agent.Usage) *chatstream.Usage {
 
 func finishReason(stop string) chatstream.FinishReason {
 	switch stop {
-	case "max_steps":
+	case "max_steps", "step_ceiling":
 		return chatstream.FinishTurnLimit
 	case llmtypes.StopReasonMaxTokens:
 		return chatstream.FinishLength

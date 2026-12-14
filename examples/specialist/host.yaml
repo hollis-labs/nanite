@@ -5,7 +5,6 @@ runtime:
   # A host such as Surface supplies the model and gateway; these apply when
   # the agent runs standalone with the nanite CLI.
   provider: anthropic
-  max_steps: 40
   cache_ttl: 1h
   compact_at: 110000
   compact_keep_tokens: 22000

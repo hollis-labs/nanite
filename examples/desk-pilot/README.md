@@ -3,7 +3,7 @@
 This opt-in acceptance test uses a real model through a Warden-authenticated
 LLM gateway. Normal `go test ./...` skips it; CI must not set `NANITE_DESK_LIVE`.
 It creates a temporary copy of `agentdir`, with a 100,000 daily token admission
-budget, eight steps per turn and four concurrent workers. In-flight requests can
+budget, no step limit per turn and four concurrent workers. In-flight requests can
 overshoot the daily admission budget. The test has a five-minute deadline.
 
 Supply an enrolled pilot identity YAML **path**, a gateway endpoint, its wire

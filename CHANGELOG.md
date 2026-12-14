@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Behaviour change: the step limit is opt-in, off by default.** `runtime.max_steps` no longer
+  defaults to 50. Unset or zero now means a turn has no step limit: it runs until the model
+  finishes, a token or wall-clock budget stops it, or it reaches a runaway ceiling of 10,000
+  model steps (`engine.StepCeiling`), which stops it with the new stop reason `step_ceiling`
+  (a limit reason like `max_steps`: closing reply, subtask status `limit`, headless
+  `error_max_turns`, chat finish `turn_limit`) and logs a warning. A positive `max_steps`,
+  `agent.Options.MaxSteps` or variant `budgets.steps` is enforced exactly as before, and replaces
+  the ceiling even when larger. When the agent sets no `max_steps`, a variant's `budgets.steps`
+  is the child's limit (a budget above the implicit 50 used to be ignored). **Embedders and agent folders
+  that relied on the implicit 50 now get no step limit; set `max_steps` (or `Options.MaxSteps`)
+  to keep one.** The shipped agents (`workflow-designer`, `nanite-setup-expert`), the
+  `specialist` and `desk-pilot` examples and the eval scenarios no longer set `max_steps`.
+
 ## 0.21.0
 
 Nanite can now run as an ACP agent (`nanite acp`), runs hooks written in Claude Code's format,

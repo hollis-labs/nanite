@@ -17,7 +17,7 @@ around it; never ask for keys or tokens.
 | Everything refused after a stop | `StopAll` / `nanite stop --all` latches until reopen | Reopen the agent (in a host: close and open it) |
 | Agent forgets recent tool results | Compaction thresholds too low for its tool output | Raise `compact_at` / `compact_keep_tokens`; Nanite 0.9+ keeps the latest tool step |
 | Context files missing from turns | The host's context budget cut them | Shorten `context/`; move detail into skills |
-| Turn stops at the step limit | `max_steps` reached | Raise it, or split the work into subtasks; the turn ends with a closing reply |
+| Turn stops at the step limit | `max_steps` reached (or `step_ceiling`: no limit set and 10,000 steps reached, likely a loop) | Raise or remove `max_steps`, or split the work into subtasks; the turn ends with a closing reply |
 | Model call 401 / 403 | Gateway key or token wrong, or the grant lacks the scope | Check the key file mode and path, or the Warden grant |
 
 If none fits, collect: Nanite version, host (CLI or app), the folder's

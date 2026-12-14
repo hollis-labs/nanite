@@ -165,6 +165,8 @@ type Engine struct {
 	// retryWait waits out a retry's delay, or returns ctx's error. Tests
 	// replace it to observe the delay without sleeping.
 	retryWait func(ctx context.Context, d time.Duration) error
+	// stepCeiling overrides StepCeiling when positive. Tests lower it.
+	stepCeiling int
 	// integrityEvents tracks integrity events still being emitted; Close
 	// waits for them.
 	integrityEvents sync.WaitGroup

@@ -56,7 +56,7 @@ tools:
 # provider: anthropic    # run children on another provider and model
 # model: claude-sonnet-5-5
 budgets:
-  steps: 20              # model steps; never more than host.yaml allows
+  steps: 20              # model steps; never more than host.yaml's max_steps, if set
   wall: 10m              # stop after ten minutes
 last_n: 4                # parent messages copied into the child: 1-50; 0 or unset means 6
 # result_cap: 3000       # tokens; a larger result is stored and returned as a pointer

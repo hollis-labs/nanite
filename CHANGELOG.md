@@ -12,7 +12,8 @@
   the ceiling even when larger. When the agent sets no `max_steps`, a variant's `budgets.steps`
   is the child's limit (a budget above the implicit 50 used to be ignored). **Embedders and agent folders
   that relied on the implicit 50 now get no step limit; set `max_steps` (or `Options.MaxSteps`)
-  to keep one.**
+  to keep one.** The shipped agents (`workflow-designer`, `nanite-setup-expert`), the
+  `specialist` and `desk-pilot` examples and the eval scenarios no longer set `max_steps`.
 
 ## 0.21.0
 

@@ -203,15 +203,20 @@ type NoticePosted struct {
 // token or context limit, and "" for a finished turn.
 func LimitReason(stop string) string {
 	switch stop {
-	case StopMaxSteps, StopTokenBudget, StopWallBudget, llmtypes.StopReasonMaxTokens, StopContextWindowExceeded:
+	case StopMaxSteps, StopStepCeiling, StopTokenBudget, StopWallBudget, llmtypes.StopReasonMaxTokens, StopContextWindowExceeded:
 		return stop
 	}
 	return ""
 }
 
 const (
-	// StopMaxSteps is the stop reason of a turn that reached its step limit.
+	// StopMaxSteps is the stop reason of a turn that reached the step limit
+	// it was given (runtime.max_steps, Options.MaxSteps or a variant's
+	// budgets.steps).
 	StopMaxSteps = "max_steps"
+	// StopStepCeiling is the stop reason of a turn with no step limit that
+	// reached the engine's runaway ceiling (engine.StepCeiling steps).
+	StopStepCeiling = "step_ceiling"
 	// StopTokenBudget is the stop reason of a subtask that spent its
 	// variant's token budget, or of a turn or subtask that reached the token
 	// budget a root turn shares with its subtasks.

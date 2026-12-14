@@ -107,7 +107,7 @@ for mistakes ...
 | `tools.deny` | Removes tools matching any of these. |
 | `read_only` | Offers only read-only tools. |
 | `provider`, `model` | Runs the child on another provider and model. `model` alone runs on the provider of the `subtask` use in `providers.yaml` (else `chat`), which must serve that model. `provider` needs `model`. |
-| `budgets.steps` | Most model steps the child may take. It only lowers the agent's `max_steps`. |
+| `budgets.steps` | Most model steps the child may take. It only lowers the agent's `max_steps`; when the agent sets none, it is the child's limit. |
 | `budgets.tokens` | Most tokens the child may use: input, output and cached. |
 | `budgets.wall` | A time limit such as `10m`. It also stops a step in progress. |
 | `budgets.cost` | Accepted and checked, but not yet enforced. |
@@ -168,7 +168,7 @@ trust the result:
 |---|---|
 | `ok` | The goal is met. |
 | `partial` | Only part of it is. Also given when the child stopped without calling `return_result` (reason `no_return_result`); the result is then the end of its last output. |
-| `limit` | The child stopped at a limit. The reason is one of `max_steps`, `token_budget`, `wall_time`, `max_tokens` (the model's output limit) or `model_context_window_exceeded`. |
+| `limit` | The child stopped at a limit. The reason is one of `max_steps`, `step_ceiling` (no step limit was set and the child reached the 10,000-step runaway ceiling), `token_budget`, `wall_time`, `max_tokens` (the model's output limit) or `model_context_window_exceeded`. |
 | `error` | The child failed or reported that the goal can't be done. |
 | `cancelled` | The run was cancelled. |
 | `denied` | A person refused an approval the child asked for, and the child then ended `ok` or `partial`. Only the engine sets this; a child can't claim it. |

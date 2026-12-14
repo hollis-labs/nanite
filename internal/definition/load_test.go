@@ -54,7 +54,7 @@ Instructions.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if def.Runtime.Provider != "anthropic" || def.Runtime.Model != tc.wantModel || def.Runtime.MaxSteps != 50 || def.Runtime.ToolConcurrency != 4 {
+			if def.Runtime.Provider != "anthropic" || def.Runtime.Model != tc.wantModel || def.Runtime.MaxSteps != 0 || def.Runtime.ToolConcurrency != 4 {
 				t.Fatalf("runtime defaults: %+v", def.Runtime)
 			}
 			if len(def.Skills) != tc.total || def.Skills["shared"].Description != "local" {

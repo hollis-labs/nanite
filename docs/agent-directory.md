@@ -82,7 +82,10 @@ permissions:
 `model`, Nanite uses `NANITE_DEFAULT_MODEL` or `claude-sonnet-5-5`. Set an
 appropriate model explicitly when selecting OpenAI. Numeric limits accept
 nonnegative values. Zero selects the engine or adapter default. The engine
-defaults to 50 model steps and four concurrent tool calls. `subtask_limit`
+defaults to four concurrent tool calls. `max_steps` is opt-in: unset or zero
+means a turn has no step limit, only a runaway ceiling of 10,000 model steps
+(stop reason `step_ceiling`); a positive value stops the turn after that many
+steps (stop reason `max_steps`). `subtask_limit`
 is how many subtasks run at once, separately for leads and other subtasks
 (default 4, at most 8; a higher value is refused when the agent opens).
 `turn_token_budget` is a token ceiling a turn shares with its subtasks (zero

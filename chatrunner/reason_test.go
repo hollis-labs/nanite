@@ -8,11 +8,12 @@ import (
 
 func TestFinishReasons(t *testing.T) {
 	for stop, want := range map[string]chatstream.FinishReason{
-		"end_turn":   chatstream.FinishStop,
-		"":           chatstream.FinishStop,
-		"max_steps":  chatstream.FinishTurnLimit,
-		"max_tokens": chatstream.FinishLength,
-		"refusal":    chatstream.FinishRefusal,
+		"end_turn":     chatstream.FinishStop,
+		"":             chatstream.FinishStop,
+		"max_steps":    chatstream.FinishTurnLimit,
+		"step_ceiling": chatstream.FinishTurnLimit,
+		"max_tokens":   chatstream.FinishLength,
+		"refusal":      chatstream.FinishRefusal,
 
 		"model_context_window_exceeded": chatstream.FinishContextExceeded,
 	} {

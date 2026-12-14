@@ -40,7 +40,7 @@ page.
 | `application_id` | the agent's name | the identity key for the kind (`seat_id`, `task_id` for the others) |
 | `runtime.provider` | `anthropic` | or `openai` (then set a model) |
 | `runtime.model` | (optional) | a host usually supplies it |
-| `runtime.max_steps` | 40 | model steps per turn |
+| `runtime.max_steps` | (unset) | model steps per turn; unset or 0 means no limit (runaway ceiling 10,000) |
 | `runtime.max_output_tokens` | 0 | 0 means the adapter default |
 | `runtime.cache_ttl` | `1h` | empty, `5m` or `1h` prompt caching |
 | `runtime.compact_at` | 110000 | token count at which older turns are summarised |
@@ -51,8 +51,9 @@ page.
 
 `runtime` and `permissions` are nested maps in the YAML file.
 
-Safe defaults for a new agent: `max_steps` 40, `compact_at` 110000 with
-`compact_keep_tokens` 22000, and always a `daily_token_budget` during pilots.
+Safe defaults for a new agent: no `max_steps` (set one only when the work
+needs a cap), `compact_at` 110000 with `compact_keep_tokens` 22000, and always
+a `daily_token_budget` during pilots.
 An embedding host's non-zero options override these.
 
 ## Approvals and auto mode

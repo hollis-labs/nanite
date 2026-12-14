@@ -205,11 +205,19 @@ a field in libs `agent/agentdir`.
 ## Turn limits and deferred schemas
 
 `Options.MaxOutputTokens` and `Options.MaxSteps` override the matching
-`host.yaml` runtime limits when positive. Zero keeps the authored value
-(and the default of 50 steps); negative values are rejected. The options
-also apply to subtasks, whose variant budgets may narrow the step limit.
+`host.yaml` runtime limits when positive. Zero keeps the authored value;
+negative values are rejected. The options also apply to subtasks, whose
+variant budgets may narrow the step limit.
 
-A turn that reaches `max_steps` or a provider turn limit makes one best-effort
+The step limit is opt-in. With no positive `runtime.max_steps` or
+`Options.MaxSteps`, a turn has no step limit: it runs until the model
+finishes, a token or wall-clock budget stops it, or it reaches the runaway
+ceiling of 10,000 model steps (`engine.StepCeiling`), which stops it with
+reason `step_ceiling` and a warning in the log. The ceiling is only a guard
+against a broken loop; a positive limit replaces it, even a larger one.
+Nanite 0.21 and earlier stopped a turn with no `max_steps` at 50 steps.
+
+A turn that reaches `max_steps`, the step ceiling or a provider turn limit makes one best-effort
 closing request with `tool_choice: none`, retaining the preceding request's
 tool schemas and cache hints. The original stop reason and step count are
 preserved; closing usage counts, but errors are logged without failing the

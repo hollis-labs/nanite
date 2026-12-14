@@ -57,9 +57,8 @@ func Load(dir, globalSkillsDir string) (Definition, error) {
 			out.Runtime.Model = "claude-sonnet-5-5"
 		}
 	}
-	if out.Runtime.MaxSteps == 0 {
-		out.Runtime.MaxSteps = 50
-	}
+	// runtime.max_steps has no default: zero means the turn has no step
+	// limit and only the engine's runaway ceiling applies.
 	if out.Runtime.ToolConcurrency == 0 {
 		out.Runtime.ToolConcurrency = 4
 	}

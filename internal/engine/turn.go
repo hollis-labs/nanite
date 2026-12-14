@@ -300,8 +300,9 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 			return events.Result{}, fmt.Errorf("subtask variant %q is not defined", info.Role)
 		}
 		chain = append(chain, variant)
-		// A budget only narrows the agent's own limit.
-		if steps := variant.Budgets.Steps; steps > 0 && steps < def.Runtime.MaxSteps {
+		// A budget only narrows the agent's own limit; with no limit (zero)
+		// any budget narrows it.
+		if steps := variant.Budgets.Steps; steps > 0 && (def.Runtime.MaxSteps == 0 || steps < def.Runtime.MaxSteps) {
 			def.Runtime.MaxSteps = steps
 		}
 	}
@@ -637,10 +638,10 @@ func (x *execution) generate(ctx context.Context) error {
 	}
 	request := func(ctx context.Context) (attempt, runloop.Directive) {
 		// Resumed tool steps must not spend a fresh step allowance.
-		if x.result.Steps >= x.definition.Runtime.MaxSteps {
-			x.result.Steps = x.definition.Runtime.MaxSteps
+		if limit, stop := x.stepLimit(); x.result.Steps >= limit {
+			x.result.Steps = limit
 			x.run.steps.Store(int64(x.result.Steps))
-			x.result.StopReason = events.StopMaxSteps
+			x.result.StopReason = stop
 			return attempt{}, runloop.Finish
 		}
 		if ctx.Err() != nil {
@@ -722,8 +723,11 @@ func (x *execution) generate(ctx context.Context) error {
 			x.result.StopReason = llmtypes.StopReasonEndTurn
 			return runloop.Finish
 		}
-		if x.result.Steps >= x.definition.Runtime.MaxSteps {
-			x.result.StopReason = events.StopMaxSteps
+		if limit, stop := x.stepLimit(); x.result.Steps >= limit {
+			if stop == events.StopStepCeiling {
+				x.engine.cfg.Logger.WarnContext(ctx, "turn reached the runaway step ceiling; set runtime.max_steps to choose a limit", "steps", limit)
+			}
+			x.result.StopReason = stop
 			return runloop.Finish
 		}
 		if stop := x.budgetStop(); stop != "" {
@@ -738,7 +742,7 @@ func (x *execution) generate(ctx context.Context) error {
 	_, err := runloop.Execute[attempt, step](ctx, runloop.Ports[attempt, step]{
 		Request: request, Consume: consume, Settle: settle, Finalize: func(context.Context) runloop.Directive { return runloop.Finish },
 	})
-	if runErr == nil && err == nil && (x.result.StopReason == events.StopMaxSteps || x.result.StopReason == llmtypes.StopReasonTurnLimit) && x.budgetStop() == "" {
+	if runErr == nil && err == nil && (x.result.StopReason == events.StopMaxSteps || x.result.StopReason == events.StopStepCeiling || x.result.StopReason == llmtypes.StopReasonTurnLimit) && x.budgetStop() == "" {
 		if lastRequest.Model == "" {
 			lastRequest = llmtypes.ChatRequest{Model: x.definition.Runtime.Model, MaxTokens: x.definition.Runtime.MaxOutputTokens, SlotBlocks: blocks, Tools: x.specs,
 				CacheHints: x.cacheHints()}
@@ -1176,6 +1180,27 @@ func appendStepText(all *strings.Builder, text string) {
 		all.WriteString("\n\n")
 	}
 	all.WriteString(text)
+}
+
+// StepCeiling is the runaway guard for a turn with no step limit: such a turn
+// stops after this many model steps with reason events.StopStepCeiling. It is
+// deliberately far beyond any real turn; it only keeps a broken loop from
+// running forever. A positive runtime.max_steps, Options.MaxSteps or variant
+// budgets.steps is a limit the owner chose and replaces the ceiling, even when
+// it is larger.
+const StepCeiling = 10_000
+
+// stepLimit is the most model steps this turn may take and the stop reason
+// for reaching them: the configured max_steps when positive, else the
+// runaway ceiling.
+func (x *execution) stepLimit() (int, string) {
+	if n := x.definition.Runtime.MaxSteps; n > 0 {
+		return n, events.StopMaxSteps
+	}
+	if n := x.engine.stepCeiling; n > 0 {
+		return n, events.StopStepCeiling
+	}
+	return StepCeiling, events.StopStepCeiling
 }
 
 // budgetStop is the stop reason when a child has spent its variant's token

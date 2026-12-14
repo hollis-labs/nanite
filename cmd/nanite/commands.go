@@ -22,6 +22,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/authored"
 	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/headless"
+	"github.com/hollis-labs/nanite/internal/limits"
 	"github.com/hollis-labs/nanite/internal/provider"
 	"github.com/hollis-labs/nanite/internal/repl"
 	"github.com/hollis-labs/nanite/internal/subagent"
@@ -338,8 +339,12 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := subagent.CheckLimit(info.Profile.Runtime.SubtaskLimit); err != nil {
-				return fmt.Errorf("host.yaml runtime: %w", err)
+			host, fromDef, err := limits.FromFiles(info)
+			if err != nil {
+				return err
+			}
+			if _, err := limits.Resolve(host, fromDef); err != nil {
+				return err
 			}
 			variants, err := subagent.Load(path)
 			if err != nil {

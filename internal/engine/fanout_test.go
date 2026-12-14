@@ -169,7 +169,7 @@ func TestConfiguredLimitAppliesAcrossTheAgent(t *testing.T) {
 	children := map[string]*fake.Provider{"one": fake.New(returnCall("ok", "one")), "two": fake.New(returnCall("ok", "two"))}
 	p := newGated(&routedProvider{root: fake.New(fanOut("worker", "one", "two"), fake.Text("parent done")), children: children}, 2)
 	e, db, id := setupEngine(t, p, "")
-	e.children = subagent.NewLimit(1)
+	e.children = subagent.NewLimit(1, 0)
 	run, err := e.Send(t.Context(), id, Input{Text: "go"})
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +190,7 @@ func TestConfiguredLimitAppliesAcrossTheAgent(t *testing.T) {
 func TestBackgroundSubtaskOverTheLimitIsRefused(t *testing.T) {
 	p := &routedProvider{root: fake.New(subtaskCall("worker", "later", true), fake.Text("parent done")), children: map[string]*fake.Provider{"later": fake.New(returnCall("ok", "later"))}}
 	e, db, id := setupEngine(t, p, "")
-	e.children = subagent.NewLimit(1)
+	e.children = subagent.NewLimit(1, 0)
 	hold, err := e.children.Acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +346,7 @@ func TestCouncilWithALimitAndASharedBudget(t *testing.T) {
 	e, db, id := setupEngine(t, p, "")
 	writeVariant(t, e.cfg.Dir, "lead", "---\ncan_spawn: true\n---\nYou lead.\n")
 	// One worker and one lead at a time, 1,000 tokens for the whole tree.
-	e.children, e.leads = subagent.NewLimit(1), subagent.NewLimit(1)
+	e.children, e.leads = subagent.NewLimit(1, 0), subagent.NewLimit(1, 0)
 	e.cfg.TurnTokenBudget = 1000
 	run, err := e.Send(t.Context(), id, Input{Text: "go"})
 	if err != nil {

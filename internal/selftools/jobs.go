@@ -27,6 +27,8 @@ type JobTools struct {
 	// subtasks alike, by job id.
 	Status func(context.Context, string) (tools.Result, error)
 	Cancel func(context.Context, string) (string, error)
+	// Bash sets background_start's timeouts, as for the bash tool.
+	Bash BashLimits
 }
 
 func (t JobTools) Tools() []tools.Tool {
@@ -35,7 +37,7 @@ func (t JobTools) Tools() []tools.Tool {
 	if t.StartShell != nil {
 		out = append(out, tools.Tool{Name: "background_start",
 			Description: "Start a background Bash command. It can continue after this turn finishes.",
-			Destructive: true, InputSchema: json.RawMessage(BashSchema),
+			Destructive: true, InputSchema: BashSchema(t.Bash),
 			Handler: func(ctx context.Context, call tools.Call) (tools.Result, error) {
 				text, err := t.StartShell(ctx, call.Input)
 				return tools.Result{Text: text}, err

@@ -30,11 +30,12 @@ import (
 	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/engine"
 	"github.com/hollis-labs/nanite/internal/hookengine"
+	"github.com/hollis-labs/nanite/internal/limits"
+	"github.com/hollis-labs/nanite/internal/mcpclient"
 	"github.com/hollis-labs/nanite/internal/provider"
 	"github.com/hollis-labs/nanite/internal/recovery"
 	"github.com/hollis-labs/nanite/internal/slots"
 	nanitestore "github.com/hollis-labs/nanite/internal/store"
-	"github.com/hollis-labs/nanite/internal/subagent"
 	"github.com/hollis-labs/nanite/internal/warden"
 )
 
@@ -144,7 +145,8 @@ type Options struct {
 	// SubtaskAskWait bounds how long a subtask's approval or question waits,
 	// in total, for its root conversation to have a running turn to be asked
 	// on (a background subtask can ask between turns). It then ends denied,
-	// "unanswered". Zero means 30 minutes.
+	// "unanswered". Zero means agent.md's ask_wait (see Limits), else 30
+	// minutes; negative is refused.
 	SubtaskAskWait time.Duration
 	// PDP defaults to nil, with authorization based on the agent's authored rules.
 	PDP policy.PDP
@@ -188,7 +190,8 @@ type Options struct {
 	// counting every conversation and background subtasks. Leads (can_spawn
 	// variants) and other subtasks each get this many slots, so a lead never
 	// competes with its own children. Zero means "use host.yaml's
-	// runtime.subtask_limit, else 4"; at most 8. A foreground
+	// runtime.subtask_limit, else agent.md's subtask_limit (see Limits),
+	// else 4"; at most SubtaskLimitMax. A foreground
 	// subtask over the limit waits for a slot while its turn lasts; a
 	// background one is refused and the model is told why.
 	SubtaskLimit int
@@ -202,11 +205,50 @@ type Options struct {
 	// turn off a host.yaml budget through Options, only set its own.
 	TurnTokenBudget int
 	// IdleTimeout is how long a model stream may send nothing before its
-	// turn fails as stalled. Zero means 90 seconds; negative is refused. A
+	// turn fails as stalled. Zero means host.yaml's runtime.idle_timeout,
+	// else agent.md's idle_timeout (see Limits), else 600 seconds; negative
+	// is refused. A
 	// stream that is busy but not passing anything on (the model writing a
 	// long tool input, or thinking) sends keepalives, so this measures real
 	// silence from the provider.
 	IdleTimeout time.Duration
+	// The limits below follow the same order: a non-zero Option wins, then
+	// host.yaml's runtime key where libs agent/agentdir has one, then the
+	// key of the same name in agent.md's dev.hollis-labs.nanite/runtime
+	// extension, then the default. Negative values are refused. See
+	// docs/agent-directory.md, "Timeouts and caps".
+	//
+	// BashTimeout is a bash or background_start command's timeout when the
+	// call gives no timeout_seconds (bash_timeout; default 600 seconds). It
+	// must be whole seconds and at most BashMaxTimeout.
+	BashTimeout time.Duration
+	// BashMaxTimeout is the most timeout_seconds a call may ask for
+	// (bash_max_timeout; default 3600 seconds).
+	BashMaxTimeout time.Duration
+	// MCPCallTimeout bounds one MCP tool call (mcp_call_timeout; default 300
+	// seconds).
+	MCPCallTimeout time.Duration
+	// MCPListTimeout bounds listing one MCP server's tools, which includes
+	// starting a stdio server (mcp_list_timeout; default 30 seconds).
+	MCPListTimeout time.Duration
+	// MCPMaxResponseBytes caps one MCP response (mcp_max_response_bytes;
+	// default 1 MiB).
+	MCPMaxResponseBytes int
+	// HookTimeout is a hook's timeout when its entry gives none
+	// (hook_timeout; default 60 seconds). It also fills a Hooks entry whose
+	// Timeout is zero.
+	HookTimeout time.Duration
+	// MaxOutputTokensFallback is the output limit the Anthropic adapter
+	// sends when runtime.max_output_tokens is unset and it knows no lower
+	// limit for the model (max_output_tokens_fallback; default 32,768).
+	MaxOutputTokensFallback int
+	// RateLimitTPM seeds the Anthropic adapter's input tokens-per-minute
+	// tracker until a response reports the real limit (rate_limit_tpm;
+	// default 50,000).
+	RateLimitTPM int
+	// SubtaskLimitMax is the most SubtaskLimit may be (subtask_limit_max;
+	// default 8).
+	SubtaskLimitMax int
 	// Steering, when set, runs libs agent/steer before each root turn: the
 	// conversation's mode (set only through Conversation.SetMode, never by
 	// the model), work slots, reflexes and classifier. Classifier results
@@ -343,11 +385,24 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 	if opts.SubtaskResultCap < 0 {
 		return nil, fmt.Errorf("nanite: SubtaskResultCap must not be negative")
 	}
-	if opts.SubtaskLimit < 0 || opts.SubtaskLimit > subagent.MaxLimit {
-		return nil, fmt.Errorf("nanite: SubtaskLimit must be between 0 and %d", subagent.MaxLimit)
+	for _, d := range []struct {
+		name string
+		v    time.Duration
+	}{{"IdleTimeout", opts.IdleTimeout}, {"BashTimeout", opts.BashTimeout}, {"BashMaxTimeout", opts.BashMaxTimeout},
+		{"MCPCallTimeout", opts.MCPCallTimeout}, {"MCPListTimeout", opts.MCPListTimeout}, {"HookTimeout", opts.HookTimeout},
+		{"SubtaskAskWait", opts.SubtaskAskWait}} {
+		if d.v < 0 {
+			return nil, fmt.Errorf("nanite: %s must not be negative", d.name)
+		}
 	}
-	if opts.IdleTimeout < 0 {
-		return nil, fmt.Errorf("nanite: IdleTimeout must not be negative")
+	for _, n := range []struct {
+		name string
+		v    int
+	}{{"MCPMaxResponseBytes", opts.MCPMaxResponseBytes}, {"MaxOutputTokensFallback", opts.MaxOutputTokensFallback},
+		{"RateLimitTPM", opts.RateLimitTPM}, {"SubtaskLimit", opts.SubtaskLimit}, {"SubtaskLimitMax", opts.SubtaskLimitMax}} {
+		if n.v < 0 {
+			return nil, fmt.Errorf("nanite: %s must not be negative", n.name)
+		}
 	}
 	if opts.TurnTokenBudget < 0 {
 		return nil, fmt.Errorf("nanite: TurnTokenBudget must not be negative")
@@ -379,7 +434,8 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 	if opts.DailyTokenBudget == 0 {
 		opts.DailyTokenBudget = def.Profile.Runtime.DailyTokenBudget
 	}
-	subtasks, err := subtaskSettings(opts, def.Profile.Runtime)
+	subtasks := subtaskSettings(opts, def.Profile.Runtime)
+	lim, err := resolveLimits(opts, def)
 	if err != nil {
 		return nil, fmt.Errorf("load agent: %w", err)
 	}
@@ -392,10 +448,7 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 			return nil, err
 		}
 	}
-	rt, err := runtimeSettings(opts, def.Profile.Runtime)
-	if err != nil {
-		return nil, err
-	}
+	rt := runtimeSettings(opts, def.Profile.Runtime)
 	data := opts.DataDir
 	if data == "" {
 		data = filepath.Join(def.Directory, ".nanite")
@@ -485,7 +538,7 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 	}
 	var hookSet *hookengine.Set
 	if len(opts.Hooks) > 0 {
-		if hookSet, err = hookengine.New(opts.Hooks, work); err != nil {
+		if hookSet, err = hookengine.New(opts.Hooks, work, lim.HookTimeout); err != nil {
 			_ = db.Close()
 			_ = lock.Close()
 			return nil, err
@@ -501,12 +554,13 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 	}
 	a.engine, err = engine.New(engine.Config{
 		Overrides: overrides,
-		Logger:    opts.Logger, Events: opts.Events, Dir: def.Directory, GlobalSkillsDir: opts.GlobalSkillsDir, ToolPackageEnv: opts.ToolPackageEnv, ToolRegistry: opts.ToolRegistry, ToolApprovalDir: approvalDir, Builtins: builtins, Provider: opts.Provider, Store: db, Gate: opts.Gate, AutoApprove: opts.AutoApprove, AskWait: opts.SubtaskAskWait, PDP: opts.PDP,
-		ProviderConfig: provider.Config{Gateway: opts.Gateway, Secrets: opts.Secrets}, Providers: providers, Identity: identity, OnAuthWaiting: onWaiting, OnAuthGranted: onGranted,
+		Logger:    opts.Logger, Events: opts.Events, Dir: def.Directory, GlobalSkillsDir: opts.GlobalSkillsDir, ToolPackageEnv: opts.ToolPackageEnv, ToolRegistry: opts.ToolRegistry, ToolApprovalDir: approvalDir, Builtins: builtins, Provider: opts.Provider, Store: db, Gate: opts.Gate, AutoApprove: opts.AutoApprove, AskWait: lim.AskWait, PDP: opts.PDP,
+		ProviderConfig: provider.Config{Gateway: opts.Gateway, Secrets: opts.Secrets, MaxOutputTokensFallback: lim.MaxOutputTokensFallback, RateLimitTPM: lim.RateLimitTPM}, Providers: providers, Identity: identity, OnAuthWaiting: onWaiting, OnAuthGranted: onGranted,
 		Slots: a.slots.store, SlotSources: slices.Clone(opts.SlotSources), SlotSelector: opts.SlotSelector,
 		Tools: &a.tools.groups, Skills: &a.skills.groups, WorkspaceRoots: roots, PanicReporter: opts.PanicReporter,
 		DailyTokenBudget: opts.DailyTokenBudget, MaxOutputTokens: opts.MaxOutputTokens, MaxSteps: opts.MaxSteps,
-		TraceSink: opts.TraceSink, TraceDir: traceDir, SubtaskResultCap: subtasks.resultCap, SubtaskLimit: subtasks.limit, TurnTokenBudget: subtasks.turnBudget, IdleTimeout: rt.idleTimeout, CompactAt: rt.compactAt, CompactKeepTokens: rt.keepTokens, CompactionPrompt: rt.prompt, CompactionInputTokens: rt.inputTokens, Steering: opts.Steering,
+		TraceSink: opts.TraceSink, TraceDir: traceDir, SubtaskResultCap: subtasks.resultCap, SubtaskLimit: lim.SubtaskLimit, SubtaskLimitMax: lim.SubtaskLimitMax, TurnTokenBudget: subtasks.turnBudget, IdleTimeout: lim.IdleTimeout,
+		BashTimeout: lim.BashTimeout, BashMaxTimeout: lim.BashMaxTimeout, MCP: mcpclient.Limits{CallTimeout: lim.MCPCallTimeout, ListTimeout: lim.MCPListTimeout, MaxResponseBytes: lim.MCPMaxResponseBytes}, CompactAt: rt.compactAt, CompactKeepTokens: rt.keepTokens, CompactionPrompt: rt.prompt, CompactionInputTokens: rt.inputTokens, Steering: opts.Steering,
 		SlotBudgets: maps.Clone(opts.SlotBudgets), SlotPlacement: maps.Clone(opts.SlotPlacement), Hooks: hookSet,
 	})
 	if err != nil {
@@ -602,30 +656,40 @@ func (a *Agent) RebuildIndex(ctx context.Context) error {
 }
 
 // subtaskConfig is the agent's subtask settings after precedence.
-type subtaskConfig struct{ limit, turnBudget, resultCap int }
+type subtaskConfig struct{ turnBudget, resultCap int }
+
+// optionLimits are the limits the Options set.
+func optionLimits(opts Options) limits.Limits {
+	return limits.Limits{IdleTimeout: opts.IdleTimeout, BashTimeout: opts.BashTimeout, BashMaxTimeout: opts.BashMaxTimeout,
+		MCPCallTimeout: opts.MCPCallTimeout, MCPListTimeout: opts.MCPListTimeout, MCPMaxResponseBytes: opts.MCPMaxResponseBytes,
+		HookTimeout: opts.HookTimeout, AskWait: opts.SubtaskAskWait, MaxOutputTokensFallback: opts.MaxOutputTokensFallback,
+		RateLimitTPM: opts.RateLimitTPM, SubtaskLimit: opts.SubtaskLimit, SubtaskLimitMax: opts.SubtaskLimitMax}
+}
+
+// resolveLimits resolves the agent's timeouts and caps when it opens:
+// Options over host.yaml over agent.md's runtime extension over the
+// defaults.
+func resolveLimits(opts Options, def agentdir.Snapshot) (limits.Limits, error) {
+	fromHost, fromDef, err := limits.FromFiles(def)
+	if err != nil {
+		return limits.Limits{}, err
+	}
+	return limits.Resolve(optionLimits(opts), fromHost, fromDef)
+}
 
 // subtaskSettings resolves the subtask settings: a non-zero Option wins, then
 // host.yaml's runtime value, then the engine's default (zero). host.yaml is
 // read when the agent opens. A host.yaml subtask_limit above the most the
 // agent runs at once is refused, not clamped.
-// runtimeConfig is the compaction and stream settings an agent runs with.
+// runtimeConfig is the compaction settings an agent runs with.
 type runtimeConfig struct {
 	compactAt, keepTokens, inputTokens int
 	prompt                             string
-	idleTimeout                        time.Duration
 }
 
-// runtimeSettings resolves the compaction and stream settings: a non-zero
-// Option wins over host.yaml's runtime key, which is read when the agent
-// opens.
-func runtimeSettings(opts Options, runtime agentdir.Runtime) (runtimeConfig, error) {
-	idle, err := runtime.IdleTimeoutDuration()
-	if err != nil {
-		return runtimeConfig{}, fmt.Errorf("host.yaml runtime: %w", err)
-	}
-	if opts.IdleTimeout != 0 {
-		idle = opts.IdleTimeout
-	}
+// runtimeSettings resolves the compaction settings: a non-zero Option wins
+// over host.yaml's runtime key, which is read when the agent opens.
+func runtimeSettings(opts Options, runtime agentdir.Runtime) runtimeConfig {
 	pick := func(option, file int) int {
 		if option != 0 {
 			return option
@@ -641,14 +705,10 @@ func runtimeSettings(opts Options, runtime agentdir.Runtime) (runtimeConfig, err
 		keepTokens:  pick(opts.CompactKeepTokens, runtime.CompactKeepTokens),
 		inputTokens: pick(opts.CompactionInputTokens, runtime.CompactInputTokens),
 		prompt:      prompt,
-		idleTimeout: idle,
-	}, nil
+	}
 }
 
-func subtaskSettings(opts Options, runtime agentdir.Runtime) (subtaskConfig, error) {
-	if err := subagent.CheckLimit(runtime.SubtaskLimit); err != nil {
-		return subtaskConfig{}, fmt.Errorf("host.yaml runtime: %w", err)
-	}
+func subtaskSettings(opts Options, runtime agentdir.Runtime) subtaskConfig {
 	pick := func(option, file int) int {
 		if option != 0 {
 			return option
@@ -656,10 +716,9 @@ func subtaskSettings(opts Options, runtime agentdir.Runtime) (subtaskConfig, err
 		return file
 	}
 	return subtaskConfig{
-		limit:      pick(opts.SubtaskLimit, runtime.SubtaskLimit),
 		turnBudget: pick(opts.TurnTokenBudget, runtime.TurnTokenBudget),
 		resultCap:  pick(opts.SubtaskResultCap, runtime.SubtaskResultCap),
-	}, nil
+	}
 }
 
 // ActivityAuthWaiting is the activity kind for an AuthWaiting.

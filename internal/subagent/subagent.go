@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/hollis-labs/nanite/internal/elicitation"
+	"github.com/hollis-labs/nanite/internal/limits"
 	"github.com/hollis-labs/nanite/internal/third_party/jsonschema"
 )
 
@@ -211,20 +212,12 @@ func ResultCapBytes(variant Variant, agent, maxBytes int) int {
 	return tokens * BytesPerToken
 }
 
-// CheckLimit refuses a subtask limit the agent cannot run; zero is the
-// default.
-func CheckLimit(n int) error {
-	if n < 0 || n > MaxLimit {
-		return fmt.Errorf("subtask_limit %d is out of range: it must be between 0 (the default, %d) and %d", n, DefaultLimit, MaxLimit)
-	}
-	return nil
-}
-
 // DefaultLimit is how many subtasks may run at once on one agent when the
-// host sets no limit; MaxLimit is the most a host may set.
+// host sets no limit; MaxLimit is the most a host may set unless it sets
+// subtask_limit_max.
 const (
-	DefaultLimit = 4
-	MaxLimit     = 8
+	DefaultLimit = limits.DefaultSubtaskLimit
+	MaxLimit     = limits.DefaultSubtaskLimitMax
 )
 
 // Limit bounds how many subtasks of one kind run at once across the whole
@@ -234,15 +227,15 @@ const (
 type Limit chan struct{}
 
 // NewLimit returns a limit of n subtasks at once; n <= 0 is DefaultLimit and
-// n above MaxLimit is MaxLimit.
-func NewLimit(n int) Limit {
-	switch {
-	case n <= 0:
-		n = DefaultLimit
-	case n > MaxLimit:
-		n = MaxLimit
+// n above most is most (most <= 0 is MaxLimit).
+func NewLimit(n, most int) Limit {
+	if most <= 0 {
+		most = MaxLimit
 	}
-	return make(Limit, n)
+	if n <= 0 {
+		n = DefaultLimit
+	}
+	return make(Limit, min(n, most))
 }
 
 // Acquire takes a slot, waiting for one while ctx lasts. Waiting cannot

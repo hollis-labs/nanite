@@ -35,7 +35,7 @@ The `hooks` key of a settings file, in Claude Code's shape, plus one Nanite key:
 | `matcher` | Which calls the group's hooks see. For the tool events, the tool's name as Claude names it (below): an exact name, a `|` or `,` list, or a regular expression (Go RE2). Empty or `*` matches every call. For SessionStart it matches the source (`startup`, `resume`), for SessionEnd the reason, for PreCompact and PostCompact the trigger (`auto`), for SubagentStart and SubagentStop the variant. UserPromptSubmit and Stop ignore it. |
 | `type` | Only `command`. Any other type (`http`, `prompt`, `mcp_tool`, ...) is a configuration error naming the hook. |
 | `command` | A shell command, run with `/bin/sh -c`. |
-| `timeout` | Seconds; default 60 (Claude Code's). |
+| `timeout` | Seconds; default the agent's `hook_timeout`, 60 unless set (Claude Code's default). |
 | `onError` | **Required, Nanite's key.** `open` or `closed`: what a failure of this hook means. Claude Code ignores keys it does not know, so the same file still works there. |
 
 ### `onError`

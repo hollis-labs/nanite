@@ -31,7 +31,7 @@ func hook(t *testing.T, event hooks.Event, matcher, body string, onError hooks.O
 
 func set(t *testing.T, hs ...hooks.Hook) *Set {
 	t.Helper()
-	s, err := New(hs, t.TempDir())
+	s, err := New(hs, t.TempDir(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,14 +63,34 @@ func TestParseClaudeFormat(t *testing.T) {
 		a.Command != "/bin/sh" || !reflect.DeepEqual(a.CommandArgs, []string{"-c", "echo a"}) || a.Name != Name(hooks.EventPreToolUse, "Bash", "echo a") {
 		t.Fatalf("first %+v", a)
 	}
-	if hs[1].Timeout != DefaultTimeout || hs[1].OnError != hooks.OnErrorOpen {
+	// No timeout in the entry: zero, for New to fill with hook_timeout.
+	if hs[1].Timeout != 0 || hs[1].OnError != hooks.OnErrorOpen {
 		t.Fatalf("second %+v", hs[1])
+	}
+	resolved, err := Resolve([][]hooks.Hook{hs}, nil, nil)
+	if err != nil {
+		t.Fatalf("a hook with no timeout did not resolve: %v", err)
+	}
+	for _, tc := range []struct{ configured, want time.Duration }{{0, DefaultTimeout}, {3 * time.Minute, 3 * time.Minute}} {
+		s, err := New(resolved, t.TempDir(), tc.configured)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range s.hooks {
+			want := tc.want
+			if h.Name == a.Name {
+				want = 5 * time.Second // its own timeout wins
+			}
+			if h.Timeout != want {
+				t.Errorf("hook_timeout %v: %s has %v, want %v", tc.configured, h.Name, h.Timeout, want)
+			}
+		}
 	}
 	if hs[2].Event != hooks.EventStop || !strings.HasPrefix(hs[2].Name, "*#") {
 		t.Fatalf("third %+v", hs[2])
 	}
 	for _, h := range hs {
-		if err := h.Validate(); err != nil {
+		if err := withTimeout(h, DefaultTimeout).Validate(); err != nil {
 			t.Fatal(err)
 		}
 	}

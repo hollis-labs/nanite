@@ -212,6 +212,7 @@ func NewNamed(spec Spec, cfg Config) (llmcontracts.Provider, error) {
 	switch spec.Wire {
 	case WireAnthropic:
 		client := anthropic.New()
+		cfg.configure(client)
 		client.SetPanicGuard(cfg.Panics)
 		client.SetGateway(settings)
 		if keyless {

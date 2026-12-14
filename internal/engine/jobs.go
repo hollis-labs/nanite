@@ -24,7 +24,7 @@ import (
 )
 
 func (x *execution) jobTools() []tools.Tool {
-	handlers := selftools.JobTools{Status: x.jobStatus, Cancel: x.cancelJob}
+	handlers := selftools.JobTools{Status: x.jobStatus, Cancel: x.cancelJob, Bash: x.engine.bashLimits()}
 	if x.depth > 0 {
 		handlers.Return = x.returnResult
 	}
@@ -40,12 +40,12 @@ func (x *execution) jobTools() []tools.Tool {
 }
 
 func (x *execution) startShell(ctx context.Context, raw json.RawMessage) (string, error) {
-	input, err := selftools.ParseBash(raw)
+	e := x.engine
+	input, err := selftools.ParseBash(raw, e.bashLimits())
 	if err != nil {
 		return "", err
 	}
-	e := x.engine
-	command := input.ShellCommand(e.cfg.WorkspaceRoots[0], x.definition.Runtime.Env)
+	command := input.ShellCommand(e.cfg.WorkspaceRoots[0], x.definition.Runtime.Env, e.bashLimits())
 	jobID := store.NewID(time.Now())
 	if x.source == SourceNotice {
 		// What this job causes must not start another notice turn.

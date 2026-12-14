@@ -44,7 +44,7 @@ func TestPackageRecheckedAtMCPStartAndReconnect(t *testing.T) {
 					t.Fatal(err)
 				}
 				var logs bytes.Buffer
-				client := New(dir, nil, redact.NewScope(), slog.New(slog.NewTextHandler(&logs, nil)), nil)
+				client := New(dir, nil, redact.NewScope(), slog.New(slog.NewTextHandler(&logs, nil)), nil, Limits{})
 				defer func() { _ = client.Close() }()
 				lease, warnings := client.Reconcile(t.Context(), agentdir.MCPConfig{Servers: map[string]agentdir.MCPServer{"tool:fixture": {Type: "stdio", Command: entry, Env: map[string]string{PackageCheckEnv: string(check)}}}})
 				defer lease.Close()

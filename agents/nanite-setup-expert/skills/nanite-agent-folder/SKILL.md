@@ -51,6 +51,13 @@ page.
 
 `runtime` and `permissions` are nested maps in the YAML file.
 
+Timeouts and caps (stream idle 600s, Bash 600s default / 3600s max, MCP call
+300s, hooks 60s, output fallback 32,768 tokens, subtask slots 4 of at most 8,
+and more) are set in `agent.md` under `extensions:
+dev.hollis-labs.nanite/runtime` (version "1", area harness_profile, `data:`
+holding the keys); `host.yaml` takes only `idle_timeout` and `subtask_limit`
+of them. See docs/agent-directory.md, "Timeouts and caps".
+
 Safe defaults for a new agent: no `max_steps` (set one only when the work
 needs a cap), `compact_at` 110000 with `compact_keep_tokens` 22000, and always
 a `daily_token_budget` during pilots.

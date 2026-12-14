@@ -206,7 +206,7 @@ func TestEmbeddedAgentGetsNoBuiltinsUnlessTheHostOptsIn(t *testing.T) {
 }
 
 func TestSubtaskSettingsPrecedence(t *testing.T) {
-	file := agentdir.Runtime{SubtaskLimit: 6, TurnTokenBudget: 9000, SubtaskResultCap: 3000}
+	file := agentdir.Runtime{TurnTokenBudget: 9000, SubtaskResultCap: 3000}
 	for _, tc := range []struct {
 		name string
 		opts Options
@@ -214,13 +214,12 @@ func TestSubtaskSettingsPrecedence(t *testing.T) {
 		want subtaskConfig
 	}{
 		{"defaults", Options{}, agentdir.Runtime{}, subtaskConfig{}},
-		{"host.yaml", Options{}, file, subtaskConfig{limit: 6, turnBudget: 9000, resultCap: 3000}},
-		{"options win", Options{SubtaskLimit: 2, TurnTokenBudget: 100, SubtaskResultCap: 500}, file, subtaskConfig{limit: 2, turnBudget: 100, resultCap: 500}},
-		{"per field", Options{TurnTokenBudget: 100}, file, subtaskConfig{limit: 6, turnBudget: 100, resultCap: 3000}},
+		{"host.yaml", Options{}, file, subtaskConfig{turnBudget: 9000, resultCap: 3000}},
+		{"options win", Options{TurnTokenBudget: 100, SubtaskResultCap: 500}, file, subtaskConfig{turnBudget: 100, resultCap: 500}},
+		{"per field", Options{TurnTokenBudget: 100}, file, subtaskConfig{turnBudget: 100, resultCap: 3000}},
 	} {
-		got, err := subtaskSettings(tc.opts, tc.file)
-		if err != nil || got != tc.want {
-			t.Errorf("%s: %+v, %v; want %+v", tc.name, got, err, tc.want)
+		if got := subtaskSettings(tc.opts, tc.file); got != tc.want {
+			t.Errorf("%s: %+v; want %+v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -254,7 +253,7 @@ Test instructions.
 		_ = a.Close()
 		t.Fatal("a host.yaml subtask_limit of 9 was accepted")
 	}
-	if !strings.Contains(err.Error(), "subtask_limit 9") || !strings.Contains(err.Error(), "host.yaml") {
+	if !strings.Contains(err.Error(), "subtask_limit 9") || !strings.Contains(err.Error(), "subtask_limit_max (8)") {
 		t.Fatalf("unclear refusal: %v", err)
 	}
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/hollis-labs/libs/security/secrets"
 	"github.com/hollis-labs/nanite/internal/authored"
 	"github.com/hollis-labs/nanite/internal/elicitation"
+	"github.com/hollis-labs/nanite/internal/limits"
 	"github.com/hollis-labs/nanite/internal/processenv"
 	"github.com/hollis-labs/nanite/internal/provider/station"
 	"github.com/hollis-labs/nanite/internal/tools"
@@ -33,8 +34,33 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const maxResponseBytes = 1 << 20
+// maxResponseBytes bounds the line an SSE body's endpoint watcher buffers.
+// The response cap itself is Limits.MaxResponseBytes.
+const maxResponseBytes = limits.DefaultMCPMaxResponseBytes
 const discoveryConcurrency = 4
+
+// Limits bound MCP traffic; a zero field uses the limits package default.
+type Limits struct {
+	// CallTimeout bounds one tool call (and an HTTP server's requests).
+	CallTimeout time.Duration
+	// ListTimeout bounds listing one server's tools, starting it included.
+	ListTimeout time.Duration
+	// MaxResponseBytes caps one response; a longer tool result is truncated.
+	MaxResponseBytes int
+}
+
+func (l Limits) orDefaults() Limits {
+	if l.CallTimeout <= 0 {
+		l.CallTimeout = limits.DefaultMCPCallTimeout
+	}
+	if l.ListTimeout <= 0 {
+		l.ListTimeout = limits.DefaultMCPListTimeout
+	}
+	if l.MaxResponseBytes <= 0 {
+		l.MaxResponseBytes = limits.DefaultMCPMaxResponseBytes
+	}
+	return l
+}
 
 type Client struct {
 	mu        sync.Mutex
@@ -48,6 +74,7 @@ type Client struct {
 	scope     *redact.Scope
 	logger    *slog.Logger
 	auth      *Auth
+	limits    Limits
 }
 
 // Auth adds identity to MCP HTTP servers: a Warden bearer token and claimed
@@ -79,15 +106,16 @@ type Lease struct {
 	once    sync.Once
 }
 
-func New(dir string, resolver *secrets.Resolver, scope *redact.Scope, logger *slog.Logger, auth *Auth) *Client {
+func New(dir string, resolver *secrets.Resolver, scope *redact.Scope, logger *slog.Logger, auth *Auth, lim Limits) *Client {
 	if resolver == nil {
 		resolver = secrets.New()
 	}
+	lim = lim.orDefaults()
 	c := &Client{dir: dir, resolver: resolver, scope: scope, logger: logger, auth: auth, servers: make(map[string]*registration),
-		discovery: make(chan struct{}, discoveryConcurrency)}
+		discovery: make(chan struct{}, discoveryConcurrency), limits: lim}
 	c.pool = mcp.NewPool(mcp.WithIdentity("nanite", "0.5.0"), mcp.WithRetries(1),
-		mcp.WithCommandEnv(c.commandEnv), mcp.WithMaxResponseBytes(maxResponseBytes), mcp.WithHTTPClient(c.httpClient),
-		mcp.WithDefaultCallTimeouts(map[string]time.Duration{"stdio": 60 * time.Second, "http": 60 * time.Second, "sse": 60 * time.Second}),
+		mcp.WithCommandEnv(c.commandEnv), mcp.WithMaxResponseBytes(lim.MaxResponseBytes), mcp.WithHTTPClient(c.httpClient),
+		mcp.WithDefaultCallTimeouts(map[string]time.Duration{"stdio": lim.CallTimeout, "http": lim.CallTimeout, "sse": lim.CallTimeout}),
 		mcp.WithClientOptions(func(key string, options *sdk.ClientOptions) {
 			options.ElicitationHandler = c.elicit(key)
 			options.Capabilities = &sdk.ClientCapabilities{Elicitation: &sdk.ElicitationCapabilities{Form: &sdk.FormElicitationCapabilities{}}}
@@ -186,7 +214,7 @@ func (l *Lease) Tools(ctx context.Context) ([]tools.Tool, []string) {
 	}
 	discovered := make([]discoveryResult, len(l.servers))
 	tooluse.RunBounded(ctx, len(l.servers), discoveryConcurrency, func(i int) {
-		listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		listCtx, cancel := context.WithTimeout(ctx, l.client.limits.ListTimeout)
 		defer cancel()
 		discovered[i].specs, discovered[i].err = l.cachedList(listCtx, l.servers[i])
 	}, func(i int) { discovered[i].err = ctx.Err() })
@@ -317,7 +345,7 @@ func (l *Lease) tool(reg *registration, spec *sdk.Tool) (tools.Tool, error) {
 				}
 				return tools.Result{}, err
 			}
-			return toolResult(result)
+			return toolResult(result, l.client.limits.MaxResponseBytes)
 		},
 	}, nil
 }
@@ -363,7 +391,7 @@ func modelName(name string) string {
 	}, name)
 }
 
-func toolResult(result *sdk.CallToolResult) (tools.Result, error) {
+func toolResult(result *sdk.CallToolResult, maxBytes int) (tools.Result, error) {
 	if result == nil {
 		return tools.Result{}, fmt.Errorf("empty MCP result")
 	}
@@ -394,8 +422,8 @@ func toolResult(result *sdk.CallToolResult) (tools.Result, error) {
 		parts = append(parts, string(raw))
 	}
 	text := strings.Join(parts, "\n")
-	if len(text) > maxResponseBytes {
-		text = strings.ToValidUTF8(text[:maxResponseBytes], "") + "\n[MCP output truncated]"
+	if len(text) > maxBytes {
+		text = strings.ToValidUTF8(text[:maxBytes], "") + "\n[MCP output truncated]"
 	}
 	return tools.Result{Text: text, IsError: result.IsError}, nil
 }

@@ -52,6 +52,16 @@ type Config struct {
 	// Warden mints the tokens for named providers with auth warden; nil
 	// when the agent has no identity.yaml warden section.
 	Warden *warden.Source
+	// MaxOutputTokensFallback and RateLimitTPM configure the Anthropic
+	// adapter (SetMaxTokensFallback, SetRateLimitTPM); zero keeps its
+	// defaults.
+	MaxOutputTokensFallback, RateLimitTPM int
+}
+
+// configure applies cfg's adapter settings to an Anthropic client.
+func (cfg Config) configure(client *anthropic.Client) {
+	client.SetMaxTokensFallback(cfg.MaxOutputTokensFallback)
+	client.SetRateLimitTPM(cfg.RateLimitTPM)
 }
 
 func New(cfg Config) (llmcontracts.Provider, error) {
@@ -83,6 +93,7 @@ func New(cfg Config) (llmcontracts.Provider, error) {
 	switch cfg.Provider {
 	case "anthropic":
 		client := anthropic.New()
+		cfg.configure(client)
 		client.SetPanicGuard(cfg.Panics)
 		if gateway.BaseURL != "" {
 			client.SetGateway(gateway)

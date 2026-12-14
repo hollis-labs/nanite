@@ -31,10 +31,12 @@ import (
 	"github.com/hollis-labs/nanite/internal/events"
 	"github.com/hollis-labs/nanite/internal/hookengine"
 	"github.com/hollis-labs/nanite/internal/integrity"
+	"github.com/hollis-labs/nanite/internal/limits"
 	"github.com/hollis-labs/nanite/internal/mcpclient"
 	"github.com/hollis-labs/nanite/internal/permission"
 	"github.com/hollis-labs/nanite/internal/provider"
 	"github.com/hollis-labs/nanite/internal/provider/station"
+	"github.com/hollis-labs/nanite/internal/selftools"
 	"github.com/hollis-labs/nanite/internal/skills"
 	"github.com/hollis-labs/nanite/internal/slots"
 	"github.com/hollis-labs/nanite/internal/store"
@@ -115,8 +117,18 @@ type Config struct {
 	SubtaskResultCap int
 	// SubtaskLimit is how many leads, and separately how many other
 	// subtasks, run at once across the agent. Zero is subagent.DefaultLimit;
-	// it is clamped to subagent.MaxLimit.
+	// it is clamped to SubtaskLimitMax.
 	SubtaskLimit int
+	// SubtaskLimitMax is the most SubtaskLimit may be; zero is
+	// subagent.MaxLimit.
+	SubtaskLimitMax int
+	// BashTimeout is a bash or background_start command's timeout when the
+	// call gives none; zero is limits.DefaultBashTimeout. BashMaxTimeout is
+	// the most a call may ask for; zero is limits.DefaultBashMaxTimeout.
+	BashTimeout, BashMaxTimeout time.Duration
+	// MCP bounds MCP calls, tool listing and responses; zero fields use the
+	// mcpclient defaults.
+	MCP mcpclient.Limits
 	// TurnTokenBudget, when positive, is a token ceiling on one root turn
 	// shared with every foreground subtask it starts, at any depth. Cached
 	// tokens and estimated compaction summaries count. Reaching it stops
@@ -279,12 +291,12 @@ func New(cfg Config) (*Engine, error) {
 		cfg.ProviderConfig.Warden = src
 		mcpAuth = &mcpclient.Auth{Principal: cfg.Identity.Principal, Warden: cfg.ProviderConfig.Warden, Servers: cfg.Identity.MCP}
 	}
-	e := &Engine{cfg: cfg, scrub: scrub, panics: guard, runtime: events.NewRuntime(cfg.Events, cfg.Logger), noticeSubs: make(map[uint64]*noticeQueue), noticeQueueLimit: NoticeQueueLimit, noticeJobs: make(map[string]bool), dispatched: make(map[string]bool), mcp: mcpclient.New(cfg.Dir, cfg.ProviderConfig.Secrets, cfg.ProviderConfig.Redactor, cfg.Logger, mcpAuth), cache: toolresult.New(cfg.Store.Results(), toolresult.Config{DefaultBudget: toolResultBudget,
+	e := &Engine{cfg: cfg, scrub: scrub, panics: guard, runtime: events.NewRuntime(cfg.Events, cfg.Logger), noticeSubs: make(map[uint64]*noticeQueue), noticeQueueLimit: NoticeQueueLimit, noticeJobs: make(map[string]bool), dispatched: make(map[string]bool), mcp: mcpclient.New(cfg.Dir, cfg.ProviderConfig.Secrets, cfg.ProviderConfig.Redactor, cfg.Logger, mcpAuth, cfg.MCP), cache: toolresult.New(cfg.Store.Results(), toolresult.Config{DefaultBudget: toolResultBudget,
 		// A subtask result is already held under the budget (result.go); a
 		// preview would break its JSON.
 		Exempt: func(tool string) bool { return tool == subagent.ToolName }}),
 		subtaskResults: toolresult.New(cfg.Store.Results(), toolresult.Config{TTL: subtaskResultTTL}), active: make(map[string]*Run), checking: make(map[string]bool),
-		previous: make(map[string]map[string]string), grants: make(map[string]map[string]bool), children: subagent.NewLimit(cfg.SubtaskLimit), leads: subagent.NewLimit(cfg.SubtaskLimit),
+		previous: make(map[string]map[string]string), grants: make(map[string]map[string]bool), children: subagent.NewLimit(cfg.SubtaskLimit, cfg.SubtaskLimitMax), leads: subagent.NewLimit(cfg.SubtaskLimit, cfg.SubtaskLimitMax),
 		changed: make(chan struct{}), askSlots: make(map[string]chan struct{}), denials: make(map[string][]denial), subtaskCalls: make(map[string]string),
 		subtaskLinks: make(map[string]subtaskLink), progressEvery: defaultProgressInterval, backgroundProgressEvery: defaultBackgroundProgressInterval,
 		steerers: make(map[string]*steering), toolJobs: make(chan struct{}, MaxBackgroundToolJobs)}
@@ -934,7 +946,12 @@ func (e *Engine) Warden() *warden.Source { return e.cfg.ProviderConfig.Warden }
 
 // DefaultIdleTimeout is how long a model stream may be silent before its turn
 // fails as stalled, when Config.IdleTimeout is zero.
-const DefaultIdleTimeout = 90 * time.Second
+const DefaultIdleTimeout = limits.DefaultIdleTimeout
+
+// bashLimits are the bash tool's default and largest timeouts.
+func (e *Engine) bashLimits() selftools.BashLimits {
+	return selftools.BashLimits{Default: e.cfg.BashTimeout, Max: e.cfg.BashMaxTimeout}.OrDefaults()
+}
 
 func (e *Engine) idleTimeout() time.Duration {
 	if e.cfg.IdleTimeout > 0 {

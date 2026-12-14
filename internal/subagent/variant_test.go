@@ -148,14 +148,6 @@ func TestResultCapBytes(t *testing.T) {
 	}
 }
 
-func TestCheckLimit(t *testing.T) {
-	for n, ok := range map[int]bool{0: true, 1: true, 8: true, 9: false, -1: false} {
-		if err := CheckLimit(n); (err == nil) != ok {
-			t.Errorf("CheckLimit(%d) = %v", n, err)
-		}
-	}
-}
-
 func TestReturnResultAlwaysOfferedToAChild(t *testing.T) {
 	narrow := Variant{Variant: authored.Variant{Name: "narrow", ReadOnly: true, Allow: []string{"read_file"}, Deny: []string{"return_*"}}}
 	if !AllowsTool(false, []Variant{narrow}, false, ReturnToolName, false) {

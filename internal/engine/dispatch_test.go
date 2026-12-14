@@ -245,7 +245,7 @@ func TestDispatchWaitsForASlot(t *testing.T) {
 	}
 	p := newGated(&routedProvider{root: fake.New(), children: children}, 2)
 	e, _, id := setupEngine(t, p, "")
-	e.children = subagent.NewLimit(1)
+	e.children = subagent.NewLimit(1, 0)
 	run, err := e.Dispatch(t.Context(), id, []subagent.Request{researchStart("one"), researchStart("two")})
 	if err != nil {
 		t.Fatal(err)

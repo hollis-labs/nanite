@@ -191,7 +191,8 @@ activity, and in the trace's `trimmed` list.
 ## Stalled streams and the idle timeout
 
 A turn fails as stalled when its model stream sends nothing for
-`Options.IdleTimeout` (zero means 90 seconds; negative is refused). Some
+`Options.IdleTimeout` (zero means `host.yaml`'s `runtime.idle_timeout`, else
+`agent.md`'s `idle_timeout`, else 600 seconds; negative is refused). Some
 of what a model writes is not passed on as it arrives: a tool call's input
 is kept until the block ends, and so is thinking. While such frames keep
 arriving, each provider stream sends a `keepalive` event at most every 5
@@ -199,8 +200,19 @@ seconds, or every third of the idle timeout when that is shorter (never more
 often than every 100ms), so a model writing a long tool input (a whole
 document, say) is not mistaken for a stall. A keepalive carries nothing and never reaches the
 reply, the transcript or the events. A stream that receives no frames at all
-still stalls. There is no `host.yaml` key for the idle timeout yet; it needs
-a field in libs `agent/agentdir`.
+still stalls.
+
+## Timeouts and caps
+
+Every timeout and cap that can stop an agent is an `agent.Options` field as
+well as a key in the agent folder: `IdleTimeout`, `BashTimeout`,
+`BashMaxTimeout`, `MCPCallTimeout`, `MCPListTimeout`, `MCPMaxResponseBytes`,
+`HookTimeout`, `SubtaskAskWait`, `MaxOutputTokensFallback`, `RateLimitTPM`,
+`SubtaskLimit` and `SubtaskLimitMax`. A non-zero Option wins over
+`host.yaml`, which wins over `agent.md`'s `dev.hollis-labs.nanite/runtime`
+extension, which wins over the default; negative values are refused. The keys
+and defaults are in [the agent directory](agent-directory.md#timeouts-and-caps).
+An `Options.Hooks` entry with a zero `Timeout` gets the resolved hook timeout.
 
 ## Turn limits and deferred schemas
 
@@ -338,7 +350,7 @@ a, err := agent.Open(ctx, agent.Options{
 | `BuiltinFilesWrite` | `write_file`, `edit_file` |
 | `BuiltinShell` | `bash` |
 | `BuiltinBackground` | `background_start`, `background_status`, `background_cancel` |
-| `BuiltinSubtasks` | `subtask`, plus `parent_history_search` and `parent_history_get`, which only a subtask's child conversation is offered. Every child also gets `return_result`, which ends its subtask; it belongs to no group and is never offered to a root conversation. Background subtasks are offered only together with `BuiltinBackground`, whose `background_status` and `background_cancel` poll and cancel them. The built-in `planner` variant denies `mcp__*` tools. `Options.SubtaskResultCap` sets the cap on a subtask's whole result in tokens (zero means the effective default of about 5,900; a variant's `result_cap` overrides it; either is clamped to the 23KB a tool result shows in full). These three subtask settings can also come from `host.yaml` (`runtime.subtask_result_cap`, `runtime.subtask_limit`, `runtime.turn_token_budget`), read when the agent opens; a non-zero Option wins over `host.yaml`, and a `host.yaml` `subtask_limit` above 8 is refused. `Options.SubtaskLimit` sets how many subtasks run at once across the agent, separately for leads and for other subtasks (zero means 4, at most 8; a foreground subtask over the limit waits for a slot, a background one is refused), and `Options.TurnTokenBudget` a token ceiling a root turn shares with its foreground subtasks, enforced mid-step (zero means none). Consecutive `subtask` and read-only calls in one step run side by side; calls otherwise run in model order. See "Subtasks and background jobs" in `architecture.md`. |
+| `BuiltinSubtasks` | `subtask`, plus `parent_history_search` and `parent_history_get`, which only a subtask's child conversation is offered. Every child also gets `return_result`, which ends its subtask; it belongs to no group and is never offered to a root conversation. Background subtasks are offered only together with `BuiltinBackground`, whose `background_status` and `background_cancel` poll and cancel them. The built-in `planner` variant denies `mcp__*` tools. `Options.SubtaskResultCap` sets the cap on a subtask's whole result in tokens (zero means the effective default of about 5,900; a variant's `result_cap` overrides it; either is clamped to the 23KB a tool result shows in full). These three subtask settings can also come from `host.yaml` (`runtime.subtask_result_cap`, `runtime.subtask_limit`, `runtime.turn_token_budget`), read when the agent opens; a non-zero Option wins over `host.yaml`, and a `subtask_limit` above `subtask_limit_max` (8 unless set) is refused. `Options.SubtaskLimit` sets how many subtasks run at once across the agent, separately for leads and for other subtasks (zero means `host.yaml`, else `agent.md`, else 4; at most `SubtaskLimitMax`, 8 unless set; a foreground subtask over the limit waits for a slot, a background one is refused), and `Options.TurnTokenBudget` a token ceiling a root turn shares with its foreground subtasks, enforced mid-step (zero means none). Consecutive `subtask` and read-only calls in one step run side by side; calls otherwise run in model order. See "Subtasks and background jobs" in `architecture.md`. |
 | `BuiltinSkills` | `skill_list`, `skill_get`, and the skill listing in the prompt |
 | `BuiltinNotes` | `todo_list`, `todo_write`, `scratchpad_read`, `scratchpad_write` |
 | `BuiltinQuestions` | `ask_user` |

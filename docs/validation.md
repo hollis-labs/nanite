@@ -103,7 +103,7 @@ go test -run '^$' -fuzz '^FuzzSearch$' -fuzztime 60s ./internal/selftools/
 | `FuzzSearch` | `internal/selftools` | No panic, under 2s, never returns content from outside the root or from a protected path. |
 | `FuzzFindGlob` | `internal/selftools` | Results stay inside the root and off protected paths; a literal glob equal to a file's base name finds it. |
 | `FuzzWorkspaceMutate` | `internal/selftools` | read, list, write and edit never touch anything outside the root and never write a protected path in any letter case. |
-| `FuzzParseBash` | `internal/selftools` | An accepted call has a non-blank command and a timeout in [1s, 600s]. |
+| `FuzzParseBash` | `internal/selftools` | An accepted call has a non-blank command and a timeout in [1s, 3600s] (the default `bash_max_timeout`). |
 | `FuzzDenylist` | `internal/shell` | No panic, under 1s, a reason exactly when blocked, and still blocked after `true;`. |
 | `FuzzMCPTool` | `internal/mcpclient` | An admitted tool's model name matches `^[a-zA-Z0-9_-]{1,64}$`. |
 | `FuzzUnpack` | `toolregistry` | Only regular files and directories under the package directory; no links and no setuid, setgid or sticky bits. |

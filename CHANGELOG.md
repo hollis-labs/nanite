@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **Every timeout and cap that can stop an agent is now configurable.** Each has an
+  `agent.Options` field and a key in the agent folder, resolved Options > `host.yaml` >
+  `agent.md` > default; negative values, unknown keys and contradictory values are refused when
+  the agent opens and by `nanite validate`. `host.yaml`'s `runtime` keys belong to libs
+  `agent/agentdir`, which knows only `idle_timeout` and `subtask_limit` of these, so the keys live
+  in a new `agent.md` extension, `dev.hollis-labs.nanite/runtime` (version `"1"`): `idle_timeout`,
+  `bash_timeout`, `bash_max_timeout`, `mcp_call_timeout`, `mcp_list_timeout`,
+  `mcp_max_response_bytes`, `hook_timeout`, `ask_wait`, `max_output_tokens_fallback`,
+  `rate_limit_tpm`, `subtask_limit` and `subtask_limit_max`. New Options: `BashTimeout`,
+  `BashMaxTimeout`, `MCPCallTimeout`, `MCPListTimeout`, `MCPMaxResponseBytes`, `HookTimeout`,
+  `MaxOutputTokensFallback`, `RateLimitTPM`, `SubtaskLimitMax`; `IdleTimeout`, `SubtaskAskWait` and
+  `SubtaskLimit` now also read the extension. See
+  [docs/agent-directory.md](docs/agent-directory.md#timeouts-and-caps).
+- **Behaviour change: longer default timeouts.** The model stream idle timeout is 600 s (was
+  90 s). The Bash tool's default `timeout_seconds` is 600 (was 120) and its maximum 3600 (was
+  600). An MCP tool call times out after 300 s (was 60 s).
+- **Behaviour change: larger default output allowance.** When `runtime.max_output_tokens` is
+  unset, the Anthropic adapter sends `max_tokens` 32,768 (was 16,384), or the model's own lower
+  limit for Claude 3 (4,096), Claude 3.5 (8,192) and Claude Opus 4 / 4.1 (32,000). Non-streaming
+  calls (`Complete`, compaction summaries, argument repair) stay at 16,384, which the SDK requires.
+  The eval runner names 16,384 on every request, so its dollar-cap reservations are unchanged.
+- Unchanged defaults, now configurable: hook timeout 60 s, MCP tool listing 30 s, MCP response
+  1 MiB, relayed ask wait 30 min, rate-limit seed 50,000 input tokens per minute, 4 concurrent
+  subtasks of each kind, at most 8. An `Options.Hooks` entry with a zero `Timeout` now gets the
+  hook timeout instead of being refused.
 - **Behaviour change: the step limit is opt-in, off by default.** `runtime.max_steps` no longer
   defaults to 50. Unset or zero now means a turn has no step limit: it runs until the model
   finishes, a token or wall-clock budget stops it, or it reaches a runaway ceiling of 10,000

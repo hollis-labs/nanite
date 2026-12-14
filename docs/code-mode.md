@@ -213,7 +213,7 @@ person refused, and the child then ends `ok` or `partial`, its status becomes
 that no person gave, such as a default gate, an expiry or a policy, is not
 `denied`. A background subtask that asks between turns posts a notice to the
 root and is asked on the root's next turn. If no root turn comes to ask it on
-within `agent.Options.SubtaskAskWait` (30 minutes by default), the ask is
+within `agent.Options.SubtaskAskWait` (else the agent's `ask_wait`, 30 minutes by default), the ask is
 refused with reason `unanswered`; that is not a person's refusal, so it never
 makes the subtask `denied`.
 
@@ -265,7 +265,7 @@ Subtasks share two agent-wide pools of slots, across every conversation: one
 for leads (`can_spawn` variants started by the root conversation) and one for
 every other subtask, including a `can_spawn` variant started at depth 2. Each
 pool has `subtask_limit` slots: `agent.Options.SubtaskLimit`, else
-`runtime.subtask_limit` in `host.yaml`, else 4. The most is 8: a larger
+`runtime.subtask_limit` in `host.yaml`, else `subtask_limit` in `agent.md`, else 4. The most is `subtask_limit_max` (8 unless set): a larger
 `agent.Options` or `host.yaml` value is refused when the agent opens, and a
 larger `host.yaml` value by `nanite validate` too.
 A foreground subtask over its limit waits for a slot while its turn lasts;

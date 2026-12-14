@@ -297,6 +297,15 @@ type Options struct
   field SubtaskLimit int
   field TurnTokenBudget int
   field IdleTimeout time.Duration
+  field BashTimeout time.Duration
+  field BashMaxTimeout time.Duration
+  field MCPCallTimeout time.Duration
+  field MCPListTimeout time.Duration
+  field MCPMaxResponseBytes int
+  field HookTimeout time.Duration
+  field MaxOutputTokensFallback int
+  field RateLimitTPM int
+  field SubtaskLimitMax int
   field Steering *Steering
   field OnAuthWaiting func(AuthWaiting)
   field OnAuthGranted func(AuthWaiting)

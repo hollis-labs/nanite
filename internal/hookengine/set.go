@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	hooks "github.com/hollis-labs/libs/harness/core/interception/hooks"
 	"github.com/hollis-labs/libs/harness/core/interception/hooks/cmdhook"
@@ -24,9 +25,17 @@ type Set struct {
 }
 
 // New is the set of resolved hooks (see Resolve), which must all be valid
-// command hooks. cwd is the directory hooks run in and report as cwd.
-func New(resolved []hooks.Hook, cwd string) (*Set, error) {
-	for _, h := range resolved {
+// command hooks. cwd is the directory hooks run in and report as cwd. A hook
+// with no timeout (zero) gets defaultTimeout, or DefaultTimeout when that is
+// not positive.
+func New(resolved []hooks.Hook, cwd string, defaultTimeout time.Duration) (*Set, error) {
+	if defaultTimeout <= 0 {
+		defaultTimeout = DefaultTimeout
+	}
+	resolved = append([]hooks.Hook(nil), resolved...)
+	for i := range resolved {
+		resolved[i] = withTimeout(resolved[i], defaultTimeout)
+		h := resolved[i]
 		if err := h.Validate(); err != nil {
 			return nil, err
 		}
@@ -37,7 +46,7 @@ func New(resolved []hooks.Hook, cwd string) (*Set, error) {
 			return nil, fmt.Errorf("hooks: hook %s: async hooks are not supported", h.Name)
 		}
 	}
-	return &Set{hooks: append([]hooks.Hook(nil), resolved...), cwd: cwd}, nil
+	return &Set{hooks: resolved, cwd: cwd}, nil
 }
 
 // Configured reports whether the set has any hook: the hook layer runs, and

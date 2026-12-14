@@ -312,6 +312,9 @@ func runOne(ctx context.Context, cfg Config, modelName string, meter *meter, s S
 		// resolve there, and the process's working directory is untouched.
 		Dir: dir, WorkDir: dir, GlobalSkillsDir: "-", Builtins: builtins, Provider: model, Gateway: cfg.Gateway, Gate: gate,
 		TurnTokenBudget: cfg.TurnTokens,
+		// Every request names its output allowance, so the meter reserves
+		// exactly it, whatever the adapter's fallback is.
+		MaxOutputTokens: defaultMaxOutput,
 		TraceSink: func(_ context.Context, r agent.TraceRecord) {
 			mu.Lock()
 			records = append(records, r)
@@ -689,8 +692,9 @@ func (m *meter) spentUSD() float64 {
 	return m.spent
 }
 
-// defaultMaxOutput is the output allowance assumed for a request that names
-// none: the largest the providers give by default.
+// defaultMaxOutput is the output allowance every eval request names
+// (agent.Options.MaxOutputTokens), and the one assumed for a request that
+// names none.
 const defaultMaxOutput = 16384
 
 // worst is a request's most expensive outcome: its whole input, estimated

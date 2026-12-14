@@ -1,6 +1,7 @@
 package limits
 
 import (
+	"github.com/hollis-labs/libs/agent/agentdir"
 	"strings"
 	"testing"
 	"time"
@@ -111,5 +112,25 @@ func TestResolveChecks(t *testing.T) {
 	// A lower max with no subtask_limit set lowers the default too.
 	if got, err := Resolve(Limits{SubtaskLimitMax: 2}); err != nil || got.SubtaskLimit != 2 {
 		t.Fatalf("lower max: %+v, %v", got, err)
+	}
+}
+
+func TestHostRuntimeCaps(t *testing.T) {
+	var snap agentdir.Snapshot
+	snap.Definition = ext(map[string]any{"bash_timeout": "7m"})
+	snap.Profile.Runtime = agentdir.Runtime{BashTimeout: 31, BashMaxTimeout: 60, MCPCallTimeout: 32, MCPListTimeout: 33, MCPMaxResponseBytes: 50000, HookTimeout: 14, AskWait: "4m", MaxOutputTokensFallback: 8000, RateLimitTPM: 60000, SubtaskLimitMax: 6}
+	host, def, err := FromFiles(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Limits{BashTimeout: 31 * time.Second, BashMaxTimeout: time.Minute, MCPCallTimeout: 32 * time.Second, MCPListTimeout: 33 * time.Second, MCPMaxResponseBytes: 50000, HookTimeout: 14 * time.Second, AskWait: 4 * time.Minute, MaxOutputTokensFallback: 8000, RateLimitTPM: 60000, SubtaskLimitMax: 6}
+	if host != want {
+		t.Fatal(host)
+	}
+	if got, err := Resolve(host, def); err != nil || got.BashTimeout != 31*time.Second {
+		t.Fatal(got, err)
+	}
+	if got, err := Resolve(Limits{BashTimeout: time.Second}, host, def); err != nil || got.BashTimeout != time.Second {
+		t.Fatal(got, err)
 	}
 }

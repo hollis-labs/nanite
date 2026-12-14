@@ -35,7 +35,7 @@ Instructions.
 		}
 	}
 	write(filepath.Join(root, "agent.md"), agent)
-	write(filepath.Join(root, "host.yaml"), "kind: embedded\nlifetime: application\napplication_id: test\n")
+	write(filepath.Join(root, "host.yaml"), "kind: embedded\nlifetime: application\napplication_id: test\nruntime:\n  bash_timeout: 123\n  max_steps: 0\n")
 	write(filepath.Join(root, "skills", "shared", "SKILL.md"), "---\nname: shared\ndescription: local\n---\nlocal body")
 	global := t.TempDir()
 	write(filepath.Join(global, "shared", "SKILL.md"), "---\nname: shared\ndescription: global\n---\nglobal body")
@@ -53,6 +53,9 @@ Instructions.
 			def, err := Load(root, tc.path)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if def.Runtime.BashTimeout != 123 {
+				t.Fatalf("host bash timeout = %d", def.Runtime.BashTimeout)
 			}
 			if def.Runtime.Provider != "anthropic" || def.Runtime.Model != tc.wantModel || def.Runtime.MaxSteps != 0 || def.Runtime.ToolConcurrency != 4 {
 				t.Fatalf("runtime defaults: %+v", def.Runtime)

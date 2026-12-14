@@ -116,9 +116,20 @@ that contradict each other (`bash_timeout` above `bash_max_timeout`,
 `subtask_limit` above `subtask_limit_max`) are refused when the agent opens
 and by `nanite validate`.
 
-`host.yaml` has only `idle_timeout` and `subtask_limit` of these today: its
-`runtime` keys belong to libs `agent/agentdir`, which refuses keys it does not
-know. Set the others in `agent.md`:
+All these settings are available in the `runtime` section of `host.yaml`.
+Use whole seconds for the Bash, MCP and hook timeouts and Go durations
+for `ask_wait` and `idle_timeout`. A zero or omitted `max_steps` leaves
+the working step limit disabled.
+
+```yaml
+runtime:
+  bash_timeout: 300
+  bash_max_timeout: 1200
+  ask_wait: 5m
+```
+
+The same limits can be set in the lower-priority `agent.md` extension.
+Use Go durations for all timeouts in that extension.
 
 ```yaml
 extensions:
@@ -135,7 +146,7 @@ extensions:
 
 | Key | `agent.Options` | Default | What it bounds |
 |---|---|---|---|
-| `idle_timeout` (also host.yaml) | `IdleTimeout` | `600s` | How long a model stream may send nothing before the turn fails as stalled. |
+| `idle_timeout` | `IdleTimeout` | `600s` | How long a model stream may send nothing before the turn fails as stalled. |
 | `bash_timeout` | `BashTimeout` | `600s` | A `bash` or `background_start` command when the call gives no `timeout_seconds`. Whole seconds. |
 | `bash_max_timeout` | `BashMaxTimeout` | `3600s` | The most `timeout_seconds` a call may ask for (the tool schema's maximum). Whole seconds. |
 | `mcp_call_timeout` | `MCPCallTimeout` | `300s` | One MCP tool call, and an HTTP MCP server's requests. |
@@ -145,11 +156,10 @@ extensions:
 | `ask_wait` | `SubtaskAskWait` | `30m` | How long a subtask's relayed approval or question waits, in total, for a root turn to be asked on. |
 | `max_output_tokens_fallback` | `MaxOutputTokensFallback` | 32768 | The Anthropic adapter's `max_tokens` when `max_output_tokens` is unset. A Claude model known to allow less gets its own limit (Claude 3: 4,096; Claude 3.5: 8,192; Claude Opus 4 and 4.1: 32,000). A non-streaming call (`Complete`) stays at 16,384 at most, which the SDK requires. |
 | `rate_limit_tpm` | `RateLimitTPM` | 50000 | The Anthropic adapter's input tokens per minute until a response reports the real limit. |
-| `subtask_limit` (also host.yaml) | `SubtaskLimit` | 4 | Subtasks at once, separately for leads and others. With only `subtask_limit_max` set lower, the default drops to it. |
+| `subtask_limit` | `SubtaskLimit` | 4 | Subtasks at once, separately for leads and others. With only `subtask_limit_max` set lower, the default drops to it. |
 | `subtask_limit_max` | `SubtaskLimitMax` | 8 | The most `subtask_limit` may be. |
 
-Durations are Go durations (`90s`, `10m`, `2h`); the others are whole
-numbers. Nanite 0.21 and earlier used a 90-second idle timeout, a 120-second
+Other limits use whole numbers. Nanite 0.21 and earlier used a 90-second idle timeout, a 120-second
 default and 600-second maximum Bash timeout, a 60-second MCP call timeout and
 a 16,384-token output fallback, none of them configurable except
 `idle_timeout` and `subtask_limit`.

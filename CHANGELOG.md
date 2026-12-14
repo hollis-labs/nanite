@@ -5,9 +5,8 @@
 - **Every timeout and cap that can stop an agent is now configurable.** Each has an
   `agent.Options` field and a key in the agent folder, resolved Options > `host.yaml` >
   `agent.md` > default; negative values, unknown keys and contradictory values are refused when
-  the agent opens and by `nanite validate`. `host.yaml`'s `runtime` keys belong to libs
-  `agent/agentdir`, which knows only `idle_timeout` and `subtask_limit` of these, so the keys live
-  in a new `agent.md` extension, `dev.hollis-labs.nanite/runtime` (version `"1"`): `idle_timeout`,
+  the agent opens and by `nanite validate`. Use agentdir v0.7.0 for host runtime settings.
+  The same keys are available in the `agent.md` extension `dev.hollis-labs.nanite/runtime` (version `"1"`): `idle_timeout`,
   `bash_timeout`, `bash_max_timeout`, `mcp_call_timeout`, `mcp_list_timeout`,
   `mcp_max_response_bytes`, `hook_timeout`, `ask_wait`, `max_output_tokens_fallback`,
   `rate_limit_tpm`, `subtask_limit` and `subtask_limit_max`. New Options: `BashTimeout`,

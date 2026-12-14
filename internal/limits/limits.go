@@ -197,7 +197,7 @@ var keys = []string{"idle_timeout", "bash_timeout", "bash_max_timeout", "mcp_cal
 func Keys() []string { return slices.Clone(keys) }
 
 // FromFiles returns the limits an agent directory sets: host.yaml's runtime
-// keys (idle_timeout, subtask_limit; libs agent/agentdir has no others yet)
+// keys (timeouts in seconds except idle_timeout and ask_wait)
 // and agent.md's runtime extension, as layers for Resolve, highest first.
 func FromFiles(snap agentdir.Snapshot) (host, def Limits, err error) {
 	if def, err = FromDefinition(snap.Definition); err != nil {
@@ -207,7 +207,19 @@ func FromFiles(snap agentdir.Snapshot) (host, def Limits, err error) {
 	if err != nil {
 		return Limits{}, Limits{}, fmt.Errorf("host.yaml runtime: %w", err)
 	}
-	host = Limits{IdleTimeout: idle, SubtaskLimit: snap.Profile.Runtime.SubtaskLimit}
+	r := snap.Profile.Runtime
+	if err := r.ValidateCaps(); err != nil {
+		return Limits{}, Limits{}, fmt.Errorf("host.yaml runtime: %w", err)
+	}
+	wait, err := r.AskWaitDuration()
+	if err != nil {
+		return Limits{}, Limits{}, fmt.Errorf("host.yaml runtime: %w", err)
+	}
+	host = Limits{IdleTimeout: idle, AskWait: wait, SubtaskLimit: r.SubtaskLimit, SubtaskLimitMax: r.SubtaskLimitMax,
+		BashTimeout: time.Duration(r.BashTimeout) * time.Second, BashMaxTimeout: time.Duration(r.BashMaxTimeout) * time.Second,
+		MCPCallTimeout: time.Duration(r.MCPCallTimeout) * time.Second, MCPListTimeout: time.Duration(r.MCPListTimeout) * time.Second,
+		HookTimeout: time.Duration(r.HookTimeout) * time.Second, MCPMaxResponseBytes: r.MCPMaxResponseBytes,
+		RateLimitTPM: r.RateLimitTPM, MaxOutputTokensFallback: r.MaxOutputTokensFallback}
 	if err := host.CheckSet(); err != nil {
 		return Limits{}, Limits{}, fmt.Errorf("host.yaml runtime: %w", err)
 	}

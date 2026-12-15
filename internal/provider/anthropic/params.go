@@ -7,12 +7,17 @@ import (
 	"github.com/hollis-labs/nanite/internal/provider/toolchoice"
 	"maps"
 	"slices"
+	"strings"
 
 	sdk "github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	llmcontracts "github.com/hollis-labs/libs/llm/core/llmcontracts"
 	llmtypes "github.com/hollis-labs/libs/llm/core/llmtypes"
 )
+
+// openAIReasoningSignaturePrefix is openai.ReasoningSignaturePrefix, kept
+// here so this adapter does not import the other; a test pins them equal.
+const openAIReasoningSignaturePrefix = "openai-chat-reasoning;"
 
 // buildSystemBlocks renders the system portion of a request as []TextBlockParam.
 // When the request carries SlotBlocks, each block becomes its own block. The
@@ -248,6 +253,12 @@ func contentBlocksFromMessage(m llmtypes.ChatMessage, applyCache bool, ttl strin
 			// signature the block is invalid and rejected. Mirror the
 			// deleted adapter's tolerance: emit when both are present.
 			if b.Text == "" || b.Signature == "" {
+				continue
+			}
+			// Reasoning read from an OpenAI-compatible Chat Completions
+			// stream carries a marker, not an Anthropic signature
+			// (openai.ReasoningSignaturePrefix); Anthropic would reject it.
+			if strings.HasPrefix(b.Signature, openAIReasoningSignaturePrefix) {
 				continue
 			}
 			out = append(out, sdk.ContentBlockParamUnion{

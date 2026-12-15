@@ -16,7 +16,9 @@ import (
 // translates the SDK's ChatCompletionChunk events into nanite's internal
 // StreamEvent shape. The returned channel emits in order:
 //
-//  1. zero or more `delta` events (text fragments)
+//  1. zero or more `delta` events (text fragments), each run of streamed
+//     reasoning (reasoning_content or reasoning) before them reported as one
+//     `thinking` event (see reasoning_content.go)
 //  2. zero or more `tool_use` events (one per tool call, finalized when the
 //     stream signals stop)
 //  3. exactly one `usage` event (when the API includes usage in the final
@@ -53,6 +55,10 @@ func (c *Client) StreamChat(ctx context.Context, req llmtypes.ChatRequest) (<-ch
 			lastUsage    *llmtypes.Usage
 			pendingTools = map[int64]*partialToolCall{}
 			toolOrder    []int64
+			// reasoning holds the run of reasoning text not yet reported,
+			// and reasoningField the delta field it arrived in.
+			reasoning      stringBuf
+			reasoningField string
 		)
 
 		busy := keepalive.Start(ctx)
@@ -64,6 +70,17 @@ func (c *Client) StreamChat(ctx context.Context, req llmtypes.ChatRequest) (<-ch
 				busy.Sent()
 				return true
 			}
+		}
+		// flushReasoning reports the pending reasoning as one thinking block,
+		// so the transcript holds it whole and in order with the text and
+		// tool calls around it.
+		flushReasoning := func() bool {
+			if len(reasoning.b) == 0 {
+				return true
+			}
+			block := &llmtypes.ThinkingBlock{Thinking: reasoning.String(), Signature: reasoningSignature(reasoningField, req.Model)}
+			reasoning, reasoningField = stringBuf{}, ""
+			return emit(llmtypes.StreamEvent{Type: llmtypes.EventThinking, ThinkingBlock: block})
 		}
 
 		for stream.Next() {
@@ -83,7 +100,16 @@ func (c *Client) StreamChat(ctx context.Context, req llmtypes.ChatRequest) (<-ch
 				}
 			}
 			for _, choice := range chunk.Choices {
+				if field, text := deltaReasoning(choice.Delta); text != "" {
+					if reasoningField == "" {
+						reasoningField = field
+					}
+					reasoning.WriteString(text)
+				}
 				if delta := choice.Delta.Content; delta != "" {
+					if !flushReasoning() {
+						return
+					}
 					if !emit(llmtypes.StreamEvent{Type: llmtypes.EventDelta, Content: delta}) {
 						return
 					}
@@ -120,6 +146,10 @@ func (c *Client) StreamChat(ctx context.Context, req llmtypes.ChatRequest) (<-ch
 			// half-received tool arguments (the Anthropic adapter behaves
 			// the same without message_stop). A server that omits
 			// finish_reason still ends with usage, which counts as complete.
+			return
+		}
+
+		if !flushReasoning() {
 			return
 		}
 

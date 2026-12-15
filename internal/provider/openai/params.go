@@ -21,6 +21,9 @@ import (
 //   - Assistant tool_use blocks (rendered as assistant messages with
 //     `tool_calls`) and tool_result blocks (rendered as `tool` role
 //     messages keyed by ToolUseID).
+//   - Reasoning a model streamed (reasoning_content or reasoning), replayed
+//     in the same field on that model's assistant messages; see
+//     reasoning_content.go.
 //   - Tool definitions translated via translateTools.
 //   - MaxTokens routed to MaxCompletionTokens or the legacy GPT-3.5 field.
 func buildChatParams(req llmtypes.ChatRequest) (sdk.ChatCompletionNewParams, error) {
@@ -31,7 +34,7 @@ func buildChatParams(req llmtypes.ChatRequest) (sdk.ChatCompletionNewParams, err
 	}
 
 	for _, m := range req.Messages {
-		converted, err := translateMessage(m)
+		converted, err := translateMessage(m, req.Model)
 		if err != nil {
 			return sdk.ChatCompletionNewParams{}, err
 		}
@@ -65,12 +68,15 @@ func buildChatParams(req llmtypes.ChatRequest) (sdk.ChatCompletionNewParams, err
 // text and tool_use blocks become a single assistant message with
 // tool_calls; tool_result blocks each become a separate `tool` role message
 // (the OpenAI shape — one tool result message per tool call).
-func translateMessage(m llmtypes.ChatMessage) ([]sdk.ChatCompletionMessageParamUnion, error) {
+//
+// model is the request's model: an assistant message carries back only the
+// reasoning that model wrote.
+func translateMessage(m llmtypes.ChatMessage, model string) ([]sdk.ChatCompletionMessageParamUnion, error) {
 	switch m.Role {
 	case "user":
 		return userMessages(m)
 	case "assistant":
-		return assistantMessages(m)
+		return assistantMessages(m, model)
 	case "system":
 		// System prompts normally arrive via ChatRequest.SystemPrompt; treat
 		// any explicit "system" role messages as additional system messages.
@@ -134,8 +140,9 @@ func userMessages(m llmtypes.ChatMessage) ([]sdk.ChatCompletionMessageParamUnion
 
 // assistantMessages renders an assistant turn that may contain text +
 // tool_use blocks plus any tool_result blocks (the latter become standalone
-// tool messages).
-func assistantMessages(m llmtypes.ChatMessage) ([]sdk.ChatCompletionMessageParamUnion, error) {
+// tool messages). Reasoning the model streamed for this turn goes back on the
+// assistant message in the field it arrived in.
+func assistantMessages(m llmtypes.ChatMessage, model string) ([]sdk.ChatCompletionMessageParamUnion, error) {
 	if len(m.ContentBlocks) == 0 {
 		return []sdk.ChatCompletionMessageParamUnion{sdk.AssistantMessage(m.Content)}, nil
 	}
@@ -144,6 +151,7 @@ func assistantMessages(m llmtypes.ChatMessage) ([]sdk.ChatCompletionMessageParam
 		assistantText strings.Builder
 		toolCalls     []sdk.ChatCompletionMessageToolCallUnionParam
 		toolResults   []sdk.ChatCompletionMessageParamUnion
+		thinking      []thinkingText
 	)
 	for _, b := range m.ContentBlocks {
 		switch b.Type {
@@ -156,10 +164,10 @@ func assistantMessages(m llmtypes.ChatMessage) ([]sdk.ChatCompletionMessageParam
 			}
 			assistantText.WriteString(b.Text)
 		case "thinking":
-			// OpenAI's chat-completions API has no analog for Anthropic's
-			// signed thinking blocks. Drop silently — nanite uses these for
-			// Anthropic-only extended-thinking flows.
-			continue
+			// Only reasoning this adapter read from a Chat Completions
+			// stream is replayed (replayReasoning); Anthropic's signed
+			// thinking and Responses summaries have no Chat Completions form.
+			thinking = append(thinking, thinkingText{text: b.Text, signature: b.Signature})
 		case "tool_use":
 			args := ""
 			if b.Input != nil {
@@ -187,10 +195,15 @@ func assistantMessages(m llmtypes.ChatMessage) ([]sdk.ChatCompletionMessageParam
 		}
 	}
 
+	reasoningField, reasoning := replayReasoning(thinking, model)
 	out := make([]sdk.ChatCompletionMessageParamUnion, 0, 1+len(toolResults))
-	if assistantText.Len() > 0 || len(toolCalls) > 0 {
+	if assistantText.Len() > 0 || len(toolCalls) > 0 || reasoning != "" {
 		am := sdk.ChatCompletionAssistantMessageParam{}
-		if assistantText.Len() > 0 {
+		if reasoning != "" {
+			am.SetExtraFields(map[string]any{reasoningField: reasoning})
+		}
+		if assistantText.Len() > 0 || len(toolCalls) == 0 {
+			// A reasoning-only turn still sends content "", as before.
 			am.Content.OfString = sdk.String(assistantText.String())
 		}
 		if len(toolCalls) > 0 {

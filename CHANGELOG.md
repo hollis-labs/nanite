@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Chat Completions reasoning is kept and sent back.** The OpenAI-compatible Chat Completions
+  adapter now reads the reasoning a model streams in `reasoning_content` (DeepSeek, Z.ai GLM) or
+  `reasoning` (OpenRouter, newer vLLM) and reports each run of it as a thinking block, so it
+  reaches `Thinking` events, headless output and the transcript. Before, it was discarded. Later
+  requests send that reasoning back on its assistant message, in the field it arrived in, but only
+  to the model that wrote it: DeepSeek's thinking mode requires it on requests with tools, and
+  GLM's interleaved and preserved thinking expect it unmodified. A model that streams no reasoning
+  gets the same request as before. The Anthropic adapter never sends these blocks.
 - **Every timeout and cap that can stop an agent is now configurable.** Each has an
   `agent.Options` field and a key in the agent folder, resolved Options > `host.yaml` >
   `agent.md` > default; negative values, unknown keys and contradictory values are refused when

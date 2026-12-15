@@ -56,7 +56,7 @@ func (f *claudeFlags) register(cmd *cobra.Command) {
 	fl.StringVar(&f.settingSources, "setting-sources", "", "Accepted for compatibility; Nanite reads only --settings")
 }
 
-// projectConfig is what workspace mode found for the workspace (internal/workspace), least
+// projectConfig is what workspace mode found for the workspace (workspace), least
 // specific first: settings files, MCP files and skill directories that the flags then override.
 // userSettings is the one of settings that is the home's (the user layer of hooks).
 type projectConfig struct {

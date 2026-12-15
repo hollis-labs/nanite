@@ -21,6 +21,9 @@ func TestRunningCheckMakesTheConversationBusy(t *testing.T) {
 	if _, err := e.Send(t.Context(), id, Input{Text: "hi"}); !errors.Is(err, ErrBusy) {
 		t.Fatalf("send: %v", err)
 	}
+	if _, err := e.Fork(t.Context(), id, "boundary"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("fork: %v", err)
+	}
 	if err := e.Discard(t.Context(), id); !errors.Is(err, ErrBusy) {
 		t.Fatalf("discard: %v", err)
 	}

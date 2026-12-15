@@ -178,7 +178,7 @@ func Instructions(home, workspace, userHome string) ([]Layer, error) {
 // Project are the configuration files that apply to a workspace, least specific first, so a
 // caller merging them in order lets the closest win: the home's settings.json, then each
 // ancestor's .nanite/settings.json; each ancestor's .mcp.json (the home's own .mcp.json is the
-// agent directory's and already loaded); each ancestor's .nanite/skills.
+// agent directory's and already loaded); each ancestor's skill directories, with .nanite most specific.
 type Project struct {
 	Settings  []string
 	MCP       []string
@@ -201,8 +201,13 @@ func FindProject(home, workspace, userHome string) Project {
 		if f := filepath.Join(dir, ".mcp.json"); regular(f) {
 			p.MCP = append(p.MCP, f)
 		}
-		if d := filepath.Join(dir, ".nanite", "skills"); isDir(d) {
-			p.SkillDirs = append(p.SkillDirs, d)
+		// Later directories win per skill name. Never import Claude settings,
+		// hooks or permissions implicitly from a workspace.
+		for _, layer := range []string{".claude", ".agents", ".nanite"} {
+			parent := filepath.Join(dir, layer)
+			if d := filepath.Join(parent, "skills"); isDir(parent) && isDir(d) {
+				p.SkillDirs = append(p.SkillDirs, d)
+			}
 		}
 	}
 	return p

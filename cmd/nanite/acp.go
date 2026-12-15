@@ -15,7 +15,7 @@ import (
 	"github.com/hollis-labs/nanite/agent"
 	"github.com/hollis-labs/nanite/chatrunner"
 	"github.com/hollis-labs/nanite/internal/acpagent"
-	"github.com/hollis-labs/nanite/internal/workspace"
+	"github.com/hollis-labs/nanite/workspace"
 	"github.com/hollis-labs/substrate/module"
 	"github.com/hollis-labs/substrate/modules/logging"
 	"github.com/hollis-labs/substrate/modules/policy"
@@ -129,7 +129,7 @@ func (h *acpHost) Open(ctx context.Context, id, cwd string, servers []acp.MCPSer
 				return nil, acpagent.ErrNoSession
 			}
 		}
-		wrote, err := workspace.EnsureHome(ws.home, homeAgent, homeHost)
+		wrote, err := workspace.EnsureHome(ws.home, workspace.DefaultAgent, workspace.DefaultHost)
 		if err != nil {
 			return nil, fmt.Errorf("nanite home %s: %w", ws.home, err)
 		}
@@ -149,7 +149,7 @@ func (h *acpHost) Open(ctx context.Context, id, cwd string, servers []acp.MCPSer
 	logger, _ := value.(*slog.Logger)
 	// As the CLI opens its agent (openAgent), less the substrate store: each
 	// session's agent opens the store in its own data directory.
-	o := agent.Options{Dir: dir, WorkDir: cwd, Logger: logger, Builtins: agent.AllBuiltins(), TraceFiles: true,
+	o := agent.Options{Dir: dir, DecisionID: os.Getenv("NANITE_DECISION_ID"), WorkDir: cwd, Logger: logger, Builtins: agent.AllBuiltins(), TraceFiles: true,
 		Secrets: secrets.Resolver(h.app), PDP: appPDP{policy.From(h.app)}, Gateway: gw}
 	var base projectConfig
 	if ws != nil {

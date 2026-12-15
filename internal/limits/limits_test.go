@@ -32,16 +32,16 @@ func TestDefaults(t *testing.T) {
 func TestFromDefinitionReadsEveryKey(t *testing.T) {
 	got, err := FromDefinition(ext(map[string]any{
 		"idle_timeout": "15m", "bash_timeout": "20m", "bash_max_timeout": "2h", "mcp_call_timeout": "10m",
-		"mcp_list_timeout": "2m", "mcp_max_response_bytes": 4 << 20, "hook_timeout": "90s", "ask_wait": "1h",
+		"mcp_list_timeout": "2m", "mcp_max_response_bytes": 4 << 20, "hook_timeout": "90s", "ask_wait": "1h", "post_tool_hint_cap": 2, "post_tool_hint_cooldown": "10s",
 		"max_output_tokens_fallback": float64(64000), "rate_limit_tpm": 400000, "subtask_limit": 12, "subtask_limit_max": 16,
 	}))
 	want := Limits{IdleTimeout: 15 * time.Minute, BashTimeout: 20 * time.Minute, BashMaxTimeout: 2 * time.Hour, MCPCallTimeout: 10 * time.Minute,
-		MCPListTimeout: 2 * time.Minute, MCPMaxResponseBytes: 4 << 20, HookTimeout: 90 * time.Second, AskWait: time.Hour,
+		MCPListTimeout: 2 * time.Minute, MCPMaxResponseBytes: 4 << 20, HookTimeout: 90 * time.Second, AskWait: time.Hour, PostToolHintCap: 2, PostToolHintCooldown: 10 * time.Second,
 		MaxOutputTokensFallback: 64000, RateLimitTPM: 400000, SubtaskLimit: 12, SubtaskLimitMax: 16}
 	if err != nil || got != want {
 		t.Fatalf("%+v, %v; want %+v", got, err, want)
 	}
-	if len(Keys()) != 12 {
+	if len(Keys()) != 14 {
 		t.Fatalf("keys %v", Keys())
 	}
 	if got, err := FromDefinition(agentdef.Definition{}); err != nil || got != (Limits{}) {

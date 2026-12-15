@@ -8,17 +8,21 @@ import (
 	"github.com/hollis-labs/libs/agent/agentdir"
 	"github.com/hollis-labs/nanite/internal/authored"
 	"github.com/hollis-labs/nanite/internal/provider"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 )
 
 type Context struct{ Name, Text string }
 
 type Definition struct {
-	Snapshot     agentdir.Snapshot
-	Runtime      agentdir.Runtime
-	Skills       map[string]agentdir.SkillRef
-	GlobalSkills map[string]agentdir.SkillRef
-	Context      []Context
-	Rules        []byte
+	ContextSettings authored.ContextSettings
+	Sampling        *sampling.Settings
+	Snapshot        agentdir.Snapshot
+	Runtime         agentdir.Runtime
+	BasePrompts     []authored.BasePrompt
+	Skills          map[string]agentdir.SkillRef
+	GlobalSkills    map[string]agentdir.SkillRef
+	Context         []Context
+	Rules           []byte
 	// Providers are the named providers from providers.yaml.
 	Providers map[string]provider.Spec
 	// Use selects a provider and model per use (chat, summarizer, subtask, desk)
@@ -36,6 +40,15 @@ func Load(dir, globalSkillsDir string) (Definition, error) {
 		return Definition{}, err
 	}
 	out := Definition{Snapshot: snap, Runtime: snap.Profile.Runtime, Skills: make(map[string]agentdir.SkillRef), GlobalSkills: make(map[string]agentdir.SkillRef)}
+	if out.ContextSettings, err = authored.LoadContextSettings(snap.Definition); err != nil {
+		return Definition{}, err
+	}
+	if out.BasePrompts, err = authored.LoadBasePrompts(snap); err != nil {
+		return Definition{}, err
+	}
+	if out.Sampling, err = sampling.FromDefinition(snap.Definition); err != nil {
+		return Definition{}, err
+	}
 	providers, err := authored.LoadProviders(dir)
 	if err != nil {
 		return Definition{}, err

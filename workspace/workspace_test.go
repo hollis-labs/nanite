@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hollis-labs/libs/agent/agentdir"
+	"github.com/hollis-labs/nanite/internal/definition"
 )
 
 func write(t *testing.T, path, body string) {
@@ -133,5 +136,52 @@ func TestInstructionsAndProject(t *testing.T) {
 	if rel(p.Settings) != "me/.nanite/settings.json,me/code/.nanite/settings.json,me/code/app/web/.nanite/settings.json" ||
 		rel(p.MCP) != "me/code/app/.mcp.json" || rel(p.SkillDirs) != "me/code/app/web/.nanite/skills" {
 		t.Fatalf("project %+v", p)
+	}
+}
+
+func TestRenderedWorkspace(t *testing.T) {
+	root := t.TempDir()
+	home, ws := filepath.Join(root, "home"), filepath.Join(root, "project", "seat")
+	if _, err := EnsureHome(home, DefaultAgent, DefaultHost); err != nil {
+		t.Fatal(err)
+	}
+	// The public defaults are a valid definition and a valid host.
+	if _, err := agentdir.Load(home); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(ws, ".claude", "settings.json"), "{}")
+	write(t, filepath.Join(ws, ".agents", "settings.json"), "{}")
+	for _, layer := range []string{".nanite", ".agents", ".claude"} {
+		write(t, filepath.Join(ws, layer, "skills", "common", "SKILL.md"), layer)
+		write(t, filepath.Join(ws, layer, "skills", layer[1:], "SKILL.md"), layer)
+	}
+	write(t, filepath.Join(filepath.Dir(ws), ".nanite", "skills", "claude", "SKILL.md"), "ancestor")
+	p := FindProject(home, ws, root)
+	if len(p.Settings) != 0 {
+		t.Fatalf("picked up other runtimes' settings: %v", p.Settings)
+	}
+	def, err := definition.Load(home, "-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (definition.Overrides{SkillDirs: p.SkillDirs}).Apply(&def); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"common": ".nanite", "agents": ".agents", "claude": ".claude", "nanite": ".nanite"} {
+		if got := def.Skills[name].Body; got != want {
+			t.Errorf("skill %s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestSkipLinkedSkillLayers(t *testing.T) {
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws")
+	write(t, filepath.Join(ws, "outside", "skills", "s", "SKILL.md"), "outside")
+	if err := os.Symlink("outside", filepath.Join(ws, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	if p := FindProject(filepath.Join(root, "home"), ws, root); len(p.SkillDirs) != 0 {
+		t.Errorf("followed a linked layer: %v", p.SkillDirs)
 	}
 }

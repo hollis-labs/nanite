@@ -147,6 +147,20 @@ func (c *Conversation) Record(ctx context.Context, userText, answer string) erro
 	return c.agent.engine.Record(ctx, c.id, userText, answer)
 }
 
+// Fork creates an independent root chat through the named completed turn
+// (inclusive). Pass a Message.TurnID from History. The prefix must contain
+// only completed turns. Fork preserves message content and compactions,
+// with fresh conversation, turn and message IDs. It does not execute tools,
+// copy grants, jobs or cached tool bodies, or restore the workspace. The
+// host must set up the desired workspace and supply the new turn's Input.
+func (c *Conversation) Fork(ctx context.Context, throughTurnID string) (*Conversation, error) {
+	id, err := c.agent.engine.Fork(ctx, c.id, throughTurnID)
+	if err != nil {
+		return nil, err
+	}
+	return &Conversation{id: id, agent: c.agent}, nil
+}
+
 // History reads the persisted messages in order, excluding internal closing
 // prompts. User messages and the agent's closing replies remain visible; stored
 // sequence numbers are preserved and may have gaps.

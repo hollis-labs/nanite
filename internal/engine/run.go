@@ -11,6 +11,7 @@ import (
 
 // Run streams the events and tracks the outcome of an active turn.
 type Run struct {
+	decisionID string
 	observe    func(context.Context, events.Event)
 	id         string
 	events     chan events.Event
@@ -96,7 +97,7 @@ func (r *Run) send(ctx context.Context, event func(events.EventMeta) events.Even
 		return false
 	}
 	r.seq++
-	value := event(events.EventMeta{RunID: r.id, Seq: r.seq})
+	value := event(events.EventMeta{RunID: r.id, Seq: r.seq, DecisionID: r.decisionID})
 	if observe {
 		r.report(ctx, value)
 	}
@@ -115,7 +116,7 @@ func (r *Run) terminal(result events.Result, err error) events.Event {
 	defer r.mu.Unlock()
 	r.closing = true
 	r.seq++
-	meta := events.EventMeta{RunID: r.id, Seq: r.seq}
+	meta := events.EventMeta{RunID: r.id, Seq: r.seq, DecisionID: r.decisionID}
 	if err != nil {
 		return events.RunFailed{EventMeta: meta, Err: err}
 	}

@@ -90,17 +90,3 @@ func (x *execution) needsCompaction(window *ctxpkg.ContextWindow) bool {
 	}
 	return window.NeedsCompaction()
 }
-
-// estimateRequest records the estimated size of the request about to be
-// sent, to compare with what the provider then reports.
-func (x *execution) estimateRequest() {
-	window := x.assembled.Window
-	if window == nil {
-		return
-	}
-	raw, err := json.Marshal(x.messages)
-	if err != nil {
-		return
-	}
-	x.lastRequestEstimate = staticTokens(window) + ctxpkg.DefaultEstimator{}.Estimate(string(raw))
-}

@@ -18,6 +18,7 @@ import (
 	"github.com/hollis-labs/libs/core/panics"
 	"github.com/hollis-labs/nanite/internal/agentlock"
 	"github.com/hollis-labs/nanite/internal/authored"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 	"github.com/hollis-labs/nanite/internal/tools"
 	"github.com/hollis-labs/nanite/toolregistry"
 
@@ -51,6 +52,8 @@ var (
 
 // Options configures an embedded agent.
 type Options struct {
+	// DecisionID is the default non-secret routing ID reported on run events.
+	DecisionID string
 	// Tether configures messaging identity when host.yaml sets identity.tether.
 	Tether *TetherConfig
 
@@ -79,6 +82,10 @@ type Options struct {
 	// never changed. MCP stdio servers are not affected: they start in the
 	// process's working directory.
 	WorkDir string
+	// NestedInstructions opts a trusted WorkDir into bounded AGENTS.md
+	// hints on successful read_file calls. It requires explicit WorkDir.
+	// Hints are tool content and never grant tool permissions.
+	NestedInstructions bool
 	// AddDirs are more directories the file tools may use, after WorkDir and Dir: existing
 	// absolute directories (claude's --add-dir).
 	AddDirs []string
@@ -92,6 +99,9 @@ type Options struct {
 	// Model, when set, replaces the authored chat model (host.yaml runtime.model and the chat
 	// selection in providers.yaml) for every turn.
 	Model string
+	// Sampling overrides agent.md's sampling object for all turns and subtasks.
+	// A non-nil empty object restores provider defaults.
+	Sampling *Sampling
 	// PermissionMode, when set, replaces the authored permission mode: default, accept-edits,
 	// plan or yolo.
 	PermissionMode string
@@ -105,8 +115,8 @@ type Options struct {
 	// Instructions are added to the Context slot after the authored context, in order.
 	Instructions []string
 	// BasePrompt replaces Nanite's base prompt (DefaultBasePrompt), the
-	// Universal slot that opens every request's system prefix. Nil keeps
-	// the built-in one; a pointer to "" means no base prompt at all. Every
+	// Universal slot that opens every request's system prefix. Nil enables
+	// authored rules or the built-in default. A pointer to "" sends no base. Every
 	// conversation of the agent uses it, subtasks included, and it stays
 	// byte-stable across turns so the prompt cache holds. A replacement
 	// larger than the built-in budget gets a Universal budget of its own
@@ -252,6 +262,11 @@ type Options struct {
 	// (hook_timeout; default 60 seconds). It also fills a Hooks entry whose
 	// Timeout is zero.
 	HookTimeout time.Duration
+	// PostToolHintCap limits batches of PostToolUse additional context per turn.
+	// PostToolHintCooldown sets the minimum spacing within a turn. Both zero
+	// keeps existing hook behavior. These never suppress a denial reason.
+	PostToolHintCap      int
+	PostToolHintCooldown time.Duration
 	// MaxOutputTokensFallback is the output limit the Anthropic adapter
 	// sends when runtime.max_output_tokens is unset and it knows no lower
 	// limit for the model (max_output_tokens_fallback; default 32,768).
@@ -314,6 +329,11 @@ type Options struct {
 // github.com/hollis-labs/libs/agent/trace.
 type TraceRecord = trace.Turn
 
+// TraceManifest returns a detached copy of the context manifest from the
+// context passed to Options.TraceSink. The second return value is false for
+// a host dispatch or a turn that failed before context assembly.
+func TraceManifest(ctx context.Context) (ContextManifest, bool) { return engine.TraceManifest(ctx) }
+
 // PanicReporter receives the record of a contained panic.
 type PanicReporter = panics.Reporter
 
@@ -365,6 +385,9 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 	}
 	if opts.Dir == "" {
 		return nil, fmt.Errorf("nanite: agent directory required")
+	}
+	if opts.NestedInstructions && opts.WorkDir == "" {
+		return nil, fmt.Errorf("nanite: NestedInstructions requires explicit WorkDir")
 	}
 	if opts.WorkDir != "" {
 		if !filepath.IsAbs(opts.WorkDir) {
@@ -571,12 +594,12 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 		Logger:    opts.Logger, Events: opts.Events, Dir: def.Directory, GlobalSkillsDir: opts.GlobalSkillsDir, ToolPackageEnv: opts.ToolPackageEnv, ToolRegistry: opts.ToolRegistry, ToolApprovalDir: approvalDir, Builtins: builtins, Provider: opts.Provider, Store: db, Gate: opts.Gate, AutoApprove: opts.AutoApprove, AskWait: lim.AskWait, PDP: opts.PDP,
 		ProviderConfig: provider.Config{Gateway: opts.Gateway, Secrets: opts.Secrets, MaxOutputTokensFallback: lim.MaxOutputTokensFallback, RateLimitTPM: lim.RateLimitTPM}, Providers: providers, Identity: identity, OnAuthWaiting: onWaiting, OnAuthGranted: onGranted,
 		Slots: a.slots.store, SlotSources: slices.Clone(opts.SlotSources), SlotSelector: opts.SlotSelector,
-		Tools: &a.tools.groups, Skills: &a.skills.groups, WorkspaceRoots: roots, PanicReporter: opts.PanicReporter,
+		Tools: &a.tools.groups, Skills: &a.skills.groups, WorkspaceRoots: roots, NestedInstructions: opts.NestedInstructions, PanicReporter: opts.PanicReporter,
 		DailyTokenBudget: opts.DailyTokenBudget, MaxOutputTokens: opts.MaxOutputTokens, MaxSteps: opts.MaxSteps,
-		TraceSink: opts.TraceSink, TraceDir: traceDir, SubtaskResultCap: subtasks.resultCap, SubtaskLimit: lim.SubtaskLimit, SubtaskLimitMax: lim.SubtaskLimitMax, TurnTokenBudget: subtasks.turnBudget, IdleTimeout: lim.IdleTimeout,
+		DecisionID: opts.DecisionID, TraceSink: opts.TraceSink, TraceDir: traceDir, SubtaskResultCap: subtasks.resultCap, SubtaskLimit: lim.SubtaskLimit, SubtaskLimitMax: lim.SubtaskLimitMax, TurnTokenBudget: subtasks.turnBudget, IdleTimeout: lim.IdleTimeout,
 		BashTimeout: lim.BashTimeout, BashMaxTimeout: lim.BashMaxTimeout, MCP: mcpclient.Limits{CallTimeout: lim.MCPCallTimeout, ListTimeout: lim.MCPListTimeout, MaxResponseBytes: lim.MCPMaxResponseBytes}, CompactAt: rt.compactAt, CompactKeepTokens: rt.keepTokens, CompactionPrompt: rt.prompt, CompactionInputTokens: rt.inputTokens, Steering: opts.Steering,
-		BasePrompt: opts.BasePrompt, BasePromptSource: opts.BasePromptSource,
-		SlotBudgets: maps.Clone(opts.SlotBudgets), SlotPlacement: maps.Clone(opts.SlotPlacement), Hooks: hookSet,
+		Sampling: opts.Sampling, BasePrompt: opts.BasePrompt, BasePromptSource: opts.BasePromptSource,
+		SlotBudgets: maps.Clone(opts.SlotBudgets), SlotPlacement: maps.Clone(opts.SlotPlacement), Hooks: hookSet, PostToolHintCap: lim.PostToolHintCap, PostToolHintCooldown: lim.PostToolHintCooldown,
 	})
 	if err != nil {
 		_ = db.Close()
@@ -646,7 +669,8 @@ func (a *Agent) Info(ctx context.Context) (Info, error) {
 // Slots returns the host slot writer collection.
 func (a *Agent) Slots() *Slots { return &a.slots }
 
-// BasePrompt reports which base prompt the agent runs with: its source
+// BasePrompt reports the host fallback. SlotsAssembled reports each turn.
+// The fallback has a source
 // ("builtin", Options.BasePromptSource, or "replaced"), a digest of its
 // text and its estimated size.
 func (a *Agent) BasePrompt() BasePromptInfo { return a.engine.BasePrompt() }
@@ -682,7 +706,7 @@ type subtaskConfig struct{ turnBudget, resultCap int }
 func optionLimits(opts Options) limits.Limits {
 	return limits.Limits{IdleTimeout: opts.IdleTimeout, BashTimeout: opts.BashTimeout, BashMaxTimeout: opts.BashMaxTimeout,
 		MCPCallTimeout: opts.MCPCallTimeout, MCPListTimeout: opts.MCPListTimeout, MCPMaxResponseBytes: opts.MCPMaxResponseBytes,
-		HookTimeout: opts.HookTimeout, AskWait: opts.SubtaskAskWait, MaxOutputTokensFallback: opts.MaxOutputTokensFallback,
+		HookTimeout: opts.HookTimeout, PostToolHintCap: opts.PostToolHintCap, PostToolHintCooldown: opts.PostToolHintCooldown, AskWait: opts.SubtaskAskWait, MaxOutputTokensFallback: opts.MaxOutputTokensFallback,
 		RateLimitTPM: opts.RateLimitTPM, SubtaskLimit: opts.SubtaskLimit, SubtaskLimitMax: opts.SubtaskLimitMax}
 }
 
@@ -808,6 +832,9 @@ const DefaultBasePrompt = engine.DefaultBasePrompt
 // BasePromptInfo says which base prompt an agent or a turn used: Source,
 // a 12-hex-digit SHA-256 Digest of the text, and its estimated Tokens.
 type BasePromptInfo = events.BasePrompt
+
+// Sampling holds provider-specific generation hints for Options.Sampling.
+type Sampling = sampling.Settings
 
 // BasePromptText returns a pointer to text, for Options.BasePrompt.
 func BasePromptText(text string) *string { return &text }

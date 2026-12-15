@@ -74,6 +74,8 @@ const ExtensionVersion = "1"
 // Limits are the timeouts and caps an agent runs with. A zero field is
 // unset: the next layer, and finally the default, applies.
 type Limits struct {
+	PostToolHintCap         int
+	PostToolHintCooldown    time.Duration
 	IdleTimeout             time.Duration
 	BashTimeout             time.Duration
 	BashMaxTimeout          time.Duration
@@ -113,6 +115,8 @@ func (l Limits) Over(base Limits) Limits {
 		return under
 	}
 	return Limits{
+		PostToolHintCap:         num(l.PostToolHintCap, base.PostToolHintCap),
+		PostToolHintCooldown:    dur(l.PostToolHintCooldown, base.PostToolHintCooldown),
 		IdleTimeout:             dur(l.IdleTimeout, base.IdleTimeout),
 		BashTimeout:             dur(l.BashTimeout, base.BashTimeout),
 		BashMaxTimeout:          dur(l.BashMaxTimeout, base.BashMaxTimeout),
@@ -157,7 +161,7 @@ func (l Limits) CheckSet() error {
 		key string
 		v   time.Duration
 	}{{"idle_timeout", l.IdleTimeout}, {"bash_timeout", l.BashTimeout}, {"bash_max_timeout", l.BashMaxTimeout},
-		{"mcp_call_timeout", l.MCPCallTimeout}, {"mcp_list_timeout", l.MCPListTimeout}, {"hook_timeout", l.HookTimeout}, {"ask_wait", l.AskWait}} {
+		{"mcp_call_timeout", l.MCPCallTimeout}, {"mcp_list_timeout", l.MCPListTimeout}, {"post_tool_hint_cooldown", l.PostToolHintCooldown}, {"hook_timeout", l.HookTimeout}, {"ask_wait", l.AskWait}} {
 		if d.v < 0 {
 			errs = append(errs, fmt.Errorf("%s must not be negative", d.key))
 		}
@@ -166,7 +170,7 @@ func (l Limits) CheckSet() error {
 		key string
 		v   int
 	}{{"mcp_max_response_bytes", l.MCPMaxResponseBytes}, {"max_output_tokens_fallback", l.MaxOutputTokensFallback},
-		{"rate_limit_tpm", l.RateLimitTPM}, {"subtask_limit", l.SubtaskLimit}, {"subtask_limit_max", l.SubtaskLimitMax}} {
+		{"post_tool_hint_cap", l.PostToolHintCap}, {"rate_limit_tpm", l.RateLimitTPM}, {"subtask_limit", l.SubtaskLimit}, {"subtask_limit_max", l.SubtaskLimitMax}} {
 		if n.v < 0 {
 			errs = append(errs, fmt.Errorf("%s must not be negative", n.key))
 		}
@@ -191,7 +195,7 @@ func (l Limits) CheckResolved() error {
 
 // keys are the extension's keys, in the order the docs give them.
 var keys = []string{"idle_timeout", "bash_timeout", "bash_max_timeout", "mcp_call_timeout", "mcp_list_timeout", "mcp_max_response_bytes",
-	"hook_timeout", "ask_wait", "max_output_tokens_fallback", "rate_limit_tpm", "subtask_limit", "subtask_limit_max"}
+	"hook_timeout", "post_tool_hint_cap", "post_tool_hint_cooldown", "ask_wait", "max_output_tokens_fallback", "rate_limit_tpm", "subtask_limit", "subtask_limit_max"}
 
 // Keys lists the extension's keys.
 func Keys() []string { return slices.Clone(keys) }
@@ -291,8 +295,9 @@ func FromDefinition(def agentdef.Definition) (Limits, error) {
 		*dst = int(n)
 	}
 	for key := range ext.Data {
-		if !slices.Contains(keys, key) {
-			errs = append(errs, fmt.Errorf("unknown key %q (known: %s)", key, strings.Join(keys, ", ")))
+		// Authored runtime controls are validated when loading the definition.
+		if key != "base_prompts" && key != "sampling" && key != "context_settings" && !slices.Contains(keys, key) {
+			errs = append(errs, fmt.Errorf("unknown key %q (known: %s, base_prompts, sampling, context_settings)", key, strings.Join(keys, ", ")))
 		}
 	}
 	duration("idle_timeout", &out.IdleTimeout)
@@ -302,6 +307,8 @@ func FromDefinition(def agentdef.Definition) (Limits, error) {
 	duration("mcp_list_timeout", &out.MCPListTimeout)
 	integer("mcp_max_response_bytes", &out.MCPMaxResponseBytes)
 	duration("hook_timeout", &out.HookTimeout)
+	integer("post_tool_hint_cap", &out.PostToolHintCap)
+	duration("post_tool_hint_cooldown", &out.PostToolHintCooldown)
 	duration("ask_wait", &out.AskWait)
 	integer("max_output_tokens_fallback", &out.MaxOutputTokensFallback)
 	integer("rate_limit_tpm", &out.RateLimitTPM)

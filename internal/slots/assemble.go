@@ -32,7 +32,7 @@ type Update struct {
 	Slot  Name
 	Entry Entry
 }
-type TurnInfo struct{ ConversationID, TurnID, UserText, Role string }
+type TurnInfo struct{ ConversationID, TurnID, UserText, Role, Provider, Model string }
 
 type Selector interface {
 	Select(ctx context.Context, turn TurnInfo, in Snapshot, budgets map[Name]int) (Plan, error)

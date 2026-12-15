@@ -131,7 +131,7 @@ func openAgent(cmd *cobra.Command, app *module.App, dir string, gate agent.Gate,
 	value, _ := app.Value(logging.Key)
 	logger, _ := value.(*slog.Logger)
 	// The terminal agent gets every built-in group, whatever kind its directory declares.
-	opts := agent.Options{Dir: dir, Store: database.From(app), Gate: gate, Logger: logger, Events: sink, Builtins: agent.AllBuiltins(), TraceFiles: true,
+	opts := agent.Options{Dir: dir, DecisionID: os.Getenv("NANITE_DECISION_ID"), Store: database.From(app), Gate: gate, Logger: logger, Events: sink, Builtins: agent.AllBuiltins(), TraceFiles: true,
 		Secrets: secrets.Resolver(app), PDP: appPDP{policy.From(app)}, Gateway: gw,
 	}
 	for _, f := range adjust {

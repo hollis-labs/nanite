@@ -29,11 +29,12 @@ func (x *execution) closingReply(ctx context.Context, req llmtypes.ChatRequest, 
 		Text: "The turn reached its limit. Give a concise final reply using only the information already available. State any unfinished work. Do not call tools."}}); err != nil {
 		return err
 	}
-	req.Messages = requestMessages(x.messages, x.messageIDs)
+	req.Messages = x.modelMessages()
 	spanCtx, end := events.ModelSpan(ctx, x.engine.scrub.Text(req.Model))
 	defer end()
 	callCtx, cancel := context.WithCancel(toolchoice.WithNone(keepalive.WithIdle(spanCtx, x.engine.idleTimeout())))
 	defer cancel()
+	x.recordRequest(ctx, "closing", req)
 	stream, err := x.provider.StreamChat(callCtx, req)
 	if err != nil {
 		return err

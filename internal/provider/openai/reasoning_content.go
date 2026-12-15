@@ -108,3 +108,18 @@ func replayReasoning(blocks []thinkingText, model string) (field, text string) {
 }
 
 type thinkingText struct{ text, signature string }
+
+// modelLeaf strips the provider namespace for adapter compatibility checks.
+func modelLeaf(model string) string {
+	return strings.ToLower(model[strings.LastIndexByte(model, '/')+1:])
+}
+
+// GLM 5.4+ already preserves thinking by default. Only opt in on known
+// earlier Chat Completions model names, including provider-prefixed IDs.
+func supportsPreservedThinking(model string) bool {
+	switch modelLeaf(model) {
+	case "glm-4.7", "glm-4.7-flash", "glm-5", "glm-5.1", "glm-5.2", "glm-5.3", "glm-5.3-flash":
+		return true
+	}
+	return false
+}

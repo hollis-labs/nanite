@@ -277,6 +277,7 @@ func (e *Engine) guardHost(conversation string, fn func() error) error {
 
 // steered is what steering adds to a turn.
 type steered struct {
+	armed    []string
 	updates  []slots.Update
 	halt     string
 	decision steer.Decision
@@ -591,6 +592,9 @@ func (e *Engine) steerWith(ctx context.Context, info store.Conversation, input I
 		e.keepCooldowns(ctx, info.ID, st)
 	}
 	out := &steered{halt: turn.Fired.Halt, decision: turn.Decision}
+	for _, reflex := range steer.Active(in.Reflexes, turn.Mode.Preset) {
+		out.armed = append(out.armed, reflex.Name)
+	}
 	if text := modeText(turn.Mode.Preset); text != "" {
 		out.updates = append(out.updates, slots.Update{Slot: slots.Mode, Entry: slots.Entry{Owner: "steer", Key: "preset", Content: text}})
 	}

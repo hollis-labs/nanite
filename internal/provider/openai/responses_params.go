@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 	"github.com/hollis-labs/nanite/internal/provider/toolchoice"
 
 	llmtypes "github.com/hollis-labs/libs/llm/core/llmtypes"
@@ -21,6 +22,9 @@ func buildResponseParams(ctx context.Context, req llmtypes.ChatRequest) (respons
 	params := responses.ResponseNewParams{
 		Model: req.Model, Store: sdk.Bool(false), Reasoning: responseReasoning(ctx),
 		Include: []responses.ResponseIncludable{"reasoning.encrypted_content"},
+	}
+	if hints := sampling.From(ctx); hints.Temperature != nil && !modelSupportsReasoning(req.Model) {
+		params.Temperature = sdk.Float(*hints.Temperature)
 	}
 	if sys := req.EffectiveSystemPrompt(); sys != "" {
 		params.Instructions = sdk.String(sys)

@@ -94,6 +94,10 @@ func (g *Groups) Snapshot() []Tool {
 	return out
 }
 
+// ReservedAlias keeps model-facing aliases out of every managed namespace,
+// including the optional registry installer when a host has no registry.
+func ReservedAlias(name string) bool { return name == "tool_install" || builtin(name) }
+
 func builtin(name string) bool {
 	switch name {
 	case "todo_write", "todo_list", "scratchpad_write", "scratchpad_read",

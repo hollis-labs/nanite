@@ -43,8 +43,10 @@ func (x *execution) repairArgs(ctx context.Context, s *step) {
 		}
 		spanCtx, endSpan := events.ModelSpan(ctx, x.engine.scrub.Text(x.definition.Runtime.Model))
 		repairCtx, cancel := context.WithTimeout(spanCtx, 30*time.Second)
-		response, err := x.provider.Complete(repairCtx, llmtypes.ChatRequest{Model: x.definition.Runtime.Model,
-			SystemPrompt: repairPrompt, MaxTokens: 1024, Messages: []llmtypes.ChatMessage{{Role: "user", Content: x.engine.scrub.Text(string(raw))}}})
+		req := llmtypes.ChatRequest{Model: x.definition.Runtime.Model,
+			SystemPrompt: repairPrompt, MaxTokens: 1024, Messages: []llmtypes.ChatMessage{{Role: "user", Content: x.engine.scrub.Text(string(raw))}}}
+		x.recordRequest(ctx, "repair", req)
+		response, err := x.provider.Complete(repairCtx, req)
 		cancel()
 		endSpan()
 		if err != nil {

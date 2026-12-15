@@ -77,7 +77,7 @@ func (x *execution) prepareTools(host, mcp []tools.Tool, skillCatalog skills.Cat
 					// A child may follow a pointer from the parent context it was given.
 					scope = x.resultScope(ctx, id)
 				}
-				text, failed := item.handler(ctx, scope, args, 0)
+				text, failed := item.handler(ctx, scope, args, x.definition.ContextSettings.ToolResultBytes)
 				return tools.Result{Text: text, IsError: failed}, nil
 			},
 		})
@@ -87,7 +87,11 @@ func (x *execution) prepareTools(host, mcp []tools.Tool, skillCatalog skills.Cat
 	x.catalog = make(map[string]tools.Tool)
 	x.filtered = make(map[string]bool)
 	x.validators = make(map[string]recover.Validator)
-	for _, tool := range append(catalog, host...) {
+	all := append(catalog, host...)
+	if err := x.prepareAliases(all); err != nil {
+		return err
+	}
+	for _, tool := range all {
 		if !subagent.AllowsTool(x.depth == 0, x.chain, x.canSpawn(), tool.Name, tool.ReadOnly) {
 			continue
 		}
@@ -101,7 +105,11 @@ func (x *execution) prepareTools(host, mcp []tools.Tool, skillCatalog skills.Cat
 		}
 		x.catalog[tool.Name] = tool
 		x.validators[tool.Name] = recover.NewValidator(tool.InputSchema)
-		x.specs = append(x.specs, llmtypes.ToolDefinition{Name: tool.Name, Description: tool.Description, InputSchema: schema})
+		override := x.definition.ContextSettings.ToolOverrides[tool.Name]
+		x.specs = append(x.specs, llmtypes.ToolDefinition{
+			Name:        firstNonEmpty(override.Name, tool.Name),
+			Description: firstNonEmpty(override.Description, tool.Description), InputSchema: schema,
+		})
 	}
 	// Capture variant narrowing in descendants' durable policy as well. A
 	// variant edited later cannot widen a resumed child or a later grandchild.
@@ -118,16 +126,9 @@ func (x *execution) prepareTools(host, mcp []tools.Tool, skillCatalog skills.Cat
 	return x.deferTools()
 }
 
-// authorize decides a call. asked reports that the decision came from the
-// approval gate or an earlier approval in this conversation, not a rule.
-//
-// hook is the PreToolUse hooks' decision, which can only tighten the rules
-// or answer an ask they leave open: a rule's deny stands whatever the hook
-// says; a hook's allow skips an ask the rules would put; a hook's ask puts
-// the call to the approval gate even where the rules (or yolo mode) allow
-// it, and is never answered by auto-approval, an earlier grant or a
-// PermissionRequest hook's allow.
-func (x *execution) authorize(ctx context.Context, t tools.Tool, call llmtypes.ToolUseBlock, raw json.RawMessage, hook hookengine.Outcome) (_ permission.PermissionDecision, asked bool) {
+// evaluateTool checks both the host and authored policy, without applying
+// grants or asking the user. An optional directory hint requires a direct allow.
+func (x *execution) evaluateTool(ctx context.Context, t tools.Tool, call llmtypes.ToolUseBlock, raw json.RawMessage) (permission.PermissionRequest, policy.Decision, error) {
 	principal := "urn:nanite:agent:" + url.PathEscape(x.definition.Snapshot.Definition.DefinitionID)
 	req := permission.PermissionRequest{ID: call.ID, ConversationID: x.info.ID, TurnID: x.run.id, Tool: t.Name,
 		Input: x.engine.scrub.Bytes(raw), ReadOnly: t.ReadOnly, Destructive: t.Destructive}
@@ -146,6 +147,20 @@ func (x *execution) authorize(ctx context.Context, t tools.Tool, call llmtypes.T
 		effect, err = permission.Evaluate(ctx, x.engine.cfg.Logger, x.engine.cfg.PDP, x.policy, principal, role, evalReq, call.Input, extra)
 		return err
 	}, panics.With("conversation", x.info.ID), panics.With("call", call.ID))
+	return req, effect, err
+}
+
+// authorize decides a call. asked reports that the decision came from the
+// approval gate or an earlier approval in this conversation, not a rule.
+//
+// hook is the PreToolUse hooks' decision, which can only tighten the rules
+// or answer an ask they leave open: a rule's deny stands whatever the hook
+// says; a hook's allow skips an ask the rules would put; a hook's ask puts
+// the call to the approval gate even where the rules (or yolo mode) allow
+// it, and is never answered by auto-approval, an earlier grant or a
+// PermissionRequest hook's allow.
+func (x *execution) authorize(ctx context.Context, t tools.Tool, call llmtypes.ToolUseBlock, raw json.RawMessage, hook hookengine.Outcome) (_ permission.PermissionDecision, asked bool) {
+	req, effect, err := x.evaluateTool(ctx, t, call, raw)
 	hookAsk := false
 	if err == nil {
 		switch {
@@ -342,10 +357,19 @@ func (x *execution) callTools(ctx context.Context, calls []llmtypes.ToolUseBlock
 		// child runs in its own conversation, its approvals reach the owner
 		// one at a time, and the agent-wide subtask limits bound how many run.
 		// Every other call runs alone, in model order (runSegments).
-		jobs[i] = tooluse.Job{Ready: true, Concurrent: t.ReadOnly || t.Name == subagent.ToolName}
+		// Deliver hints to the first successful read in model order, even
+		// if several calls target the same directory in this step.
+		serialRead := x.engine.cfg.NestedInstructions && t.Name == "read_file"
+		jobs[i] = tooluse.Job{Ready: true, Concurrent: (t.ReadOnly && !serialRead) || t.Name == subagent.ToolName}
 	}
 	runSegments(jobs, func(seg []tooluse.Job) { x.batch(ctx, seg, calls, args, results, traced) })
 	for i, note := range notes {
+		if calls[i].Name == "skill_get" && jobs[i].Ready && !results[i].IsError {
+			var in struct{ Name string }
+			if json.Unmarshal(args[i], &in) == nil && in.Name != "" {
+				x.manifest.SkillsFetched = append(x.manifest.SkillsFetched, x.engine.scrub.Text(in.Name))
+			}
+		}
 		if note != "" {
 			results[i].Content += "\n\n" + note
 		}
@@ -423,15 +447,26 @@ func (x *execution) batch(ctx context.Context, jobs []tooluse.Job, calls []llmty
 			kind = trace.ErrorTool
 		}
 		result.Text = x.engine.scrub.Text(result.Text)
-		view, err := x.engine.cache.Present(ctx, x.info.ID, toolresult.Meta{Tool: call.Name, CallID: call.ID, IsError: result.IsError}, result.Text, 0)
-		if err == nil {
-			result.Text = view.Content
+		// The paging tools already applied the requested byte budget.
+		// Re-previewing their header plus the page would hide the page
+		// behind another pointer. Preserve the legacy path when unset.
+		budget := x.definition.ContextSettings.ToolResultBytes
+		if budget == 0 || (call.Name != toolresult.DefaultFetchName && call.Name != toolresult.DefaultSearchName) {
+			meta := toolresult.Meta{Tool: call.Name, CallID: call.ID, IsError: result.IsError}
+			if view, err := x.engine.cache.Present(ctx, x.info.ID, meta, result.Text, budget); err == nil {
+				result.Text = view.Content
+			}
 		}
 		if ctx.Err() != nil {
 			kind = trace.ErrorCancelled
 			result = tools.Result{Text: "cancelled", IsError: true}
-		} else if note := x.postToolUse(ctx, call, args[i], result.Text); note != "" {
-			result.Text += "\n\n" + note
+		} else {
+			if x.engine.cfg.NestedInstructions && call.Name == "read_file" && !result.IsError {
+				result.Text += x.nestedInstructions(ctx, call.ID, args[i])
+			}
+			if note := x.postToolUse(ctx, call, args[i], result.Text); note != "" {
+				result.Text += "\n\n" + note
+			}
 		}
 		results[i].Content, results[i].IsError = result.Text, result.IsError
 		x.run.emit(ctx, func(meta events.EventMeta) events.Event {

@@ -107,3 +107,33 @@ func TestRuntimeBasePromptEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeReportsDecisionAndManifest(t *testing.T) {
+	var sink recordSink
+	rt := NewRuntime(&sink, slog.Default())
+	meta := EventMeta{RunID: "run", DecisionID: "d1"}
+	req := RequestEstimate{Attempt: 1, Kind: "chat", SlotTokens: map[string]int{"conversation": 7}}
+	for _, ev := range []Event{
+		RunStarted{EventMeta: meta}, RequestContext{EventMeta: meta, Request: req},
+		ContextRecorded{EventMeta: meta, Manifest: ContextManifest{Schema: "context-manifest/1", Requests: []RequestEstimate{req}}},
+		RunFinished{EventMeta: meta},
+	} {
+		rt.Observe(t.Context(), "chat", "run", ev)
+	}
+	var phases []string
+	for _, e := range sink {
+		var p struct {
+			DecisionID string `json:"decision_id"`
+			Phase      string
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil || p.DecisionID != "d1" {
+			t.Fatalf("routing id missing in %s: %v", e.Payload, err)
+		}
+		if p.Phase != "" {
+			phases = append(phases, p.Phase)
+		}
+	}
+	if !slices.Equal(phases, []string{"request_context", "context_manifest"}) {
+		t.Fatal(phases)
+	}
+}

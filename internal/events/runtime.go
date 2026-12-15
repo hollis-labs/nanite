@@ -51,6 +51,9 @@ func (r *Runtime) Observe(ctx context.Context, conversation, turn string, event 
 			payload = make(map[string]any)
 		}
 		payload["conversation_id"] = conversation
+		if id := event.metadata().DecisionID; id != "" {
+			payload["decision_id"] = id
+		}
 		err := session.emitter.Emit(ctx, kind, runtimeevents.Source{Channel: runtimeevents.SourceChannel("native"), Confidence: runtimeevents.ConfidenceExact},
 			payload, runtimeevents.WithTurnID(turn))
 		if err != nil {
@@ -74,6 +77,10 @@ func (r *Runtime) Observe(ctx context.Context, conversation, turn string, event 
 		}
 		emit(runtimeevents.KindSessionProcessing, nil)
 		emit(runtimeevents.KindTurnStarted, nil)
+	case RequestContext:
+		emit(runtimeevents.KindAgentDelta, map[string]any{"phase": "request_context", "request": e.Request})
+	case ContextRecorded:
+		emit(runtimeevents.KindAgentDelta, map[string]any{"phase": "context_manifest", "context_manifest": e.Manifest})
 	case SlotsAssembled:
 		// Which base prompt the session runs with, once and again if it changes.
 		if e.BasePrompt != session.base {

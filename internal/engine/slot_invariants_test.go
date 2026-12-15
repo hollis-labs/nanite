@@ -80,7 +80,7 @@ func slotInvariants(t *testing.T, text *string, want string) {
 				rolePrompt = subagent.Builtins()[tt.role].Prompt
 			}
 			state := e.cfg.Slots.Snapshot()
-			first, err := e.assemble(t.Context(), input, info, def, state, nil, catalog.Listing(), rolePrompt, pdp.Mode(), nil, nil)
+			first, err := e.assemble(t.Context(), input, info, def, e.base, state, nil, catalog.Listing(), rolePrompt, pdp.Mode(), nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +115,7 @@ func slotInvariants(t *testing.T, text *string, want string) {
 				t.Errorf("skill listing = %q, want %q", content[slots.Skills], want)
 			}
 			info.TurnID = "second"
-			second, err := e.assemble(t.Context(), input, info, def, state, first.Hashes, catalog.Listing(), rolePrompt, pdp.Mode(), nil, nil)
+			second, err := e.assemble(t.Context(), input, info, def, e.base, state, first.Hashes, catalog.Listing(), rolePrompt, pdp.Mode(), nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

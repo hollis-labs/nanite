@@ -14,7 +14,29 @@ import (
 )
 
 func TestSlotInvariantsAcrossRoles(t *testing.T) {
+	replacement := "Replacement base prompt for an eval."
+	large := strings.Repeat("A long replacement base prompt line. ", 400)
+	empty := ""
+	for _, base := range []struct {
+		name string
+		text *string
+		want string
+	}{
+		{name: "builtin", want: basePrompt},
+		{name: "replaced", text: &replacement, want: replacement},
+		{name: "over-builtin-budget", text: &large, want: large},
+		{name: "empty", text: &empty},
+	} {
+		t.Run(base.name, func(t *testing.T) { slotInvariants(t, base.text, base.want) })
+	}
+}
+
+// slotInvariants checks that the base prompt (want; "" for none) opens every
+// request, whole, and that the prefix does not vary across turns, roles or
+// host modes.
+func slotInvariants(t *testing.T, text *string, want string) {
 	e, _, _ := setupEngine(t, nil, "")
+	e.base = resolveBase(text, "test")
 	e.cfg.WorkspaceRoots = []string{t.TempDir()}
 	def, err := definition.Load(e.cfg.Dir, e.cfg.GlobalSkillsDir)
 	if err != nil {
@@ -27,6 +49,7 @@ func TestSlotInvariantsAcrossRoles(t *testing.T) {
 	catalog := skills.NewCatalog(nil, []skills.Skill{
 		{Name: "lookup", Description: "Find a note", Body: "Skill instructions loaded on demand"},
 	})
+	base := want
 	universal := make(map[string]string)
 	for _, tt := range []struct {
 		role, modeText string
@@ -68,7 +91,11 @@ func TestSlotInvariantsAcrossRoles(t *testing.T) {
 				names = append(names, name)
 				content[name] = block.Content
 			}
-			want := []slots.Name{slots.Universal, slots.System, slots.Agent}
+			var want []slots.Name
+			if base != "" {
+				want = append(want, slots.Universal)
+			}
+			want = append(want, slots.System, slots.Agent)
 			if tt.modeText != "" {
 				want = append(want, slots.Mode)
 			}
@@ -93,13 +120,24 @@ func TestSlotInvariantsAcrossRoles(t *testing.T) {
 				t.Fatal(err)
 			}
 			initial, next := first.Blocks[0], second.Blocks[0]
-			if !strings.HasPrefix(initial.Content, basePrompt) {
-				t.Errorf("universal block does not open with the base prompt: %q", initial.Content)
+			if base == "" {
+				// No base prompt: the System slot opens the prefix, stable as ever.
+				if initial.SlotName != string(slots.System) || initial.Content != next.Content || next.Changed {
+					t.Errorf("prefix without a base prompt: first = %+v, next = %+v", initial, next)
+				}
+				universal[name] = initial.Content
+				return
+			}
+			if initial.Content != base {
+				t.Errorf("universal block is not the base prompt, whole: %.80q", initial.Content)
 			}
 			universal[name] = initial.Content
 			if next.SlotName != string(slots.Universal) || initial.Content == "" ||
 				initial.Content != next.Content || initial.CacheKey != next.CacheKey || next.Changed {
 				t.Errorf("universal block changed across turns: first = %+v, next = %+v", initial, next)
+			}
+			if first.Report[slots.Universal].Tokens > e.SlotBudgets()[slots.Universal] {
+				t.Errorf("universal block is %d tokens, over its budget %d", first.Report[slots.Universal].Tokens, e.SlotBudgets()[slots.Universal])
 			}
 		})
 	}

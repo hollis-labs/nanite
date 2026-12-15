@@ -29,6 +29,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/control"
 	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/engine"
+	"github.com/hollis-labs/nanite/internal/events"
 	"github.com/hollis-labs/nanite/internal/hookengine"
 	"github.com/hollis-labs/nanite/internal/limits"
 	"github.com/hollis-labs/nanite/internal/mcpclient"
@@ -103,6 +104,19 @@ type Options struct {
 	AddSkillDirs []string
 	// Instructions are added to the Context slot after the authored context, in order.
 	Instructions []string
+	// BasePrompt replaces Nanite's base prompt (DefaultBasePrompt), the
+	// Universal slot that opens every request's system prefix. Nil keeps
+	// the built-in one; a pointer to "" means no base prompt at all. Every
+	// conversation of the agent uses it, subtasks included, and it stays
+	// byte-stable across turns so the prompt cache holds. A replacement
+	// larger than the built-in budget gets a Universal budget of its own
+	// size. Instructions still add to the Context slot either way. Use
+	// BasePromptText to set it from a string.
+	BasePrompt *string
+	// BasePromptSource labels a replacement in Agent.BasePrompt and the
+	// SlotsAssembled event (a file name, an eval variant); empty reports
+	// "replaced". It is ignored when BasePrompt is nil.
+	BasePromptSource string
 	// PermissionRules are evaluated together with permissions.yaml's rules (deny, then ask,
 	// then allow).
 	PermissionRules []PermissionRule
@@ -290,7 +304,7 @@ type Options struct {
 	// SlotBudgets overrides the token budget of the slots it names (sizes
 	// are estimated at about 4 bytes a token). Budgets must be positive, and
 	// the Universal slot cannot be named: its budget is set by the base
-	// prompt. An entry over budget is replaced by its pointer, trimmed
+	// prompt (BasePrompt). An entry over budget is replaced by its pointer, trimmed
 	// with a marker, or, with no room left at all, left out; trims and
 	// omissions are logged and reported in SlotsAssembled.
 	SlotBudgets map[SlotName]int
@@ -561,6 +575,7 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 		DailyTokenBudget: opts.DailyTokenBudget, MaxOutputTokens: opts.MaxOutputTokens, MaxSteps: opts.MaxSteps,
 		TraceSink: opts.TraceSink, TraceDir: traceDir, SubtaskResultCap: subtasks.resultCap, SubtaskLimit: lim.SubtaskLimit, SubtaskLimitMax: lim.SubtaskLimitMax, TurnTokenBudget: subtasks.turnBudget, IdleTimeout: lim.IdleTimeout,
 		BashTimeout: lim.BashTimeout, BashMaxTimeout: lim.BashMaxTimeout, MCP: mcpclient.Limits{CallTimeout: lim.MCPCallTimeout, ListTimeout: lim.MCPListTimeout, MaxResponseBytes: lim.MCPMaxResponseBytes}, CompactAt: rt.compactAt, CompactKeepTokens: rt.keepTokens, CompactionPrompt: rt.prompt, CompactionInputTokens: rt.inputTokens, Steering: opts.Steering,
+		BasePrompt: opts.BasePrompt, BasePromptSource: opts.BasePromptSource,
 		SlotBudgets: maps.Clone(opts.SlotBudgets), SlotPlacement: maps.Clone(opts.SlotPlacement), Hooks: hookSet,
 	})
 	if err != nil {
@@ -630,6 +645,11 @@ func (a *Agent) Info(ctx context.Context) (Info, error) {
 
 // Slots returns the host slot writer collection.
 func (a *Agent) Slots() *Slots { return &a.slots }
+
+// BasePrompt reports which base prompt the agent runs with: its source
+// ("builtin", Options.BasePromptSource, or "replaced"), a digest of its
+// text and its estimated size.
+func (a *Agent) BasePrompt() BasePromptInfo { return a.engine.BasePrompt() }
 
 // SlotBudget is the token budget of the named slot, so a host can size what
 // it writes there. Zero means the slot has no fixed budget.
@@ -779,6 +799,18 @@ func IsAuthWaiting(err error) (AuthWaiting, bool) {
 // be saved, or Warden refused it. Whoever enrolled the agent places a new
 // credential and removes the <credential_file>.inflight marker.
 var ErrReenroll = warden.ErrReenroll
+
+// DefaultBasePrompt is Nanite's built-in base prompt, the Universal slot's
+// entry unless Options.BasePrompt replaces it. A host can build a variant
+// from it.
+const DefaultBasePrompt = engine.DefaultBasePrompt
+
+// BasePromptInfo says which base prompt an agent or a turn used: Source,
+// a 12-hex-digit SHA-256 Digest of the text, and its estimated Tokens.
+type BasePromptInfo = events.BasePrompt
+
+// BasePromptText returns a pointer to text, for Options.BasePrompt.
+func BasePromptText(text string) *string { return &text }
 
 // DefaultCompactionPrompt is the system prompt of the call that writes a
 // compaction summary when Options.CompactionPrompt is empty.

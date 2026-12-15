@@ -102,6 +102,13 @@ type Config struct {
 	TraceDir string
 	// TraceSink, when set, receives every turn's trace record.
 	TraceSink func(context.Context, trace.Turn)
+	// BasePrompt, when set, replaces the built-in base prompt (the
+	// Universal slot's entry) for every conversation, subtasks included;
+	// an empty string means no base prompt. Nil keeps DefaultBasePrompt.
+	BasePrompt *string
+	// BasePromptSource labels a replacement in BasePromptInfo (a file name,
+	// a variant); empty reports BasePromptReplaced.
+	BasePromptSource string
 	// SlotBudgets overrides the token budget of the slots it names. The
 	// Universal slot (the base prompt) keeps its own budget.
 	SlotBudgets map[slots.Name]int
@@ -207,6 +214,8 @@ type Engine struct {
 	// steerers holds each root conversation's steering state.
 	steerMu  sync.Mutex
 	steerers map[string]*steering
+	// base is the base prompt every conversation's Universal slot carries.
+	base     baseState
 	closed   bool
 	scrub    *redact.Redactor
 	runtime  *events.Runtime
@@ -291,7 +300,7 @@ func New(cfg Config) (*Engine, error) {
 		cfg.ProviderConfig.Warden = src
 		mcpAuth = &mcpclient.Auth{Principal: cfg.Identity.Principal, Warden: cfg.ProviderConfig.Warden, Servers: cfg.Identity.MCP}
 	}
-	e := &Engine{cfg: cfg, scrub: scrub, panics: guard, runtime: events.NewRuntime(cfg.Events, cfg.Logger), noticeSubs: make(map[uint64]*noticeQueue), noticeQueueLimit: NoticeQueueLimit, noticeJobs: make(map[string]bool), dispatched: make(map[string]bool), mcp: mcpclient.New(cfg.Dir, cfg.ProviderConfig.Secrets, cfg.ProviderConfig.Redactor, cfg.Logger, mcpAuth, cfg.MCP), cache: toolresult.New(cfg.Store.Results(), toolresult.Config{DefaultBudget: toolResultBudget,
+	e := &Engine{cfg: cfg, base: resolveBase(cfg.BasePrompt, cfg.BasePromptSource), scrub: scrub, panics: guard, runtime: events.NewRuntime(cfg.Events, cfg.Logger), noticeSubs: make(map[uint64]*noticeQueue), noticeQueueLimit: NoticeQueueLimit, noticeJobs: make(map[string]bool), dispatched: make(map[string]bool), mcp: mcpclient.New(cfg.Dir, cfg.ProviderConfig.Secrets, cfg.ProviderConfig.Redactor, cfg.Logger, mcpAuth, cfg.MCP), cache: toolresult.New(cfg.Store.Results(), toolresult.Config{DefaultBudget: toolResultBudget,
 		// A subtask result is already held under the budget (result.go); a
 		// preview would break its JSON.
 		Exempt: func(tool string) bool { return tool == subagent.ToolName }}),
@@ -794,12 +803,16 @@ func (e *Engine) assemble(ctx context.Context, input Input, info slots.TurnInfo,
 	}
 	updates := []slots.Update{
 		{Slot: slots.System, Entry: slots.Entry{Owner: "engine", Key: "environment", Content: environment}},
-		{Slot: slots.Universal, Entry: slots.Entry{Owner: "engine", Key: "rules", Content: basePrompt}},
 		{Slot: slots.Agent, Entry: slots.Entry{Owner: "file", Key: "instructions", Content: def.Snapshot.Definition.Body}},
 		{Slot: slots.Permissions, Entry: slots.Entry{Owner: "engine", Key: "mode", Content: permissions}},
 		{Slot: slots.Skills, Entry: slots.Entry{Owner: "engine", Key: "available-skills", Content: skillListing}},
 	}
 
+	if e.base.text != "" {
+		// Empty means no base prompt: the Universal slot is left out and the
+		// System slot opens the prefix.
+		updates = append(updates, slots.Update{Slot: slots.Universal, Entry: slots.Entry{Owner: "engine", Key: "rules", Content: e.base.text}})
+	}
 	if rolePrompt != "" {
 		updates = append(updates, slots.Update{Slot: slots.Mode, Entry: slots.Entry{Owner: "engine", Key: "subtask-variant", Content: rolePrompt, Priority: 100}})
 	}
@@ -873,15 +886,18 @@ func (e *Engine) Maintain(ctx context.Context, fn func(context.Context) error) e
 	return fn(ctx)
 }
 
+// BasePrompt reports which base prompt the engine runs with.
+func (e *Engine) BasePrompt() BasePromptInfo { return e.base.info }
+
 // SlotBudgets returns the token budget of each slot: the library defaults,
-// the base prompt's own Universal budget, then the host's overrides. Zero
-// means the slot has no fixed budget.
+// the base prompt's own Universal budget (sized to a larger replacement),
+// then the host's overrides. Zero means the slot has no fixed budget.
 func (e *Engine) SlotBudgets() map[slots.Name]int {
 	budgets := make(map[slots.Name]int)
 	for name, size := range ctxpkg.DefaultBudgets() {
 		budgets[slots.Name(name)] = size
 	}
-	budgets[slots.Universal] = universalBudget
+	budgets[slots.Universal] = e.base.budget
 	for name, size := range e.cfg.SlotBudgets {
 		if name != slots.Universal && size > 0 {
 			budgets[name] = size

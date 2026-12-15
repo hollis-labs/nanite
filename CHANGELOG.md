@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **The base prompt can be replaced, not just added to.** `agent.Options.BasePrompt` (a
+  `*string`: nil keeps the built-in prompt, `""` sends none) replaces the Universal slot's text
+  for every conversation, subtasks included, with an optional `BasePromptSource` label;
+  `agent.DefaultBasePrompt` is the built-in text. The CLI takes `--system-prompt <text>` and
+  `--system-prompt-file <path>` with Claude Code's replace semantics, and settings files
+  (`~/.nanite/settings.json`, `.nanite/settings.json`, `--settings`) take `systemPrompt` or
+  `systemPromptFile`; the flag wins, then the nearest settings file, then the built-in prompt.
+  A replacement over the built-in 1,000-token budget gets a Universal budget of its own size.
+  `Agent.BasePrompt()`, the `SlotsAssembled` event (`BasePrompt`) and the runtime event log
+  (`agent.delta`, `phase: base_prompt`) report its source, a 12-hex-digit SHA-256 digest and its
+  size. Unset, requests are byte for byte as before.
 - **Chat Completions reasoning is kept and sent back.** The OpenAI-compatible Chat Completions
   adapter now reads the reasoning a model streams in `reasoning_content` (DeepSeek, Z.ai GLM) or
   `reasoning` (OpenRouter, newer vLLM) and reports each run of it as a thinking block, so it

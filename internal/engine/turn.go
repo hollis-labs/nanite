@@ -515,7 +515,7 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		e.previous[info.ID] = assembled.Hashes
 		e.mu.Unlock()
 		r.emit(ctx, func(meta events.EventMeta) events.Event {
-			return events.SlotsAssembled{EventMeta: meta, Report: assembled.Report}
+			return events.SlotsAssembled{EventMeta: meta, Report: assembled.Report, BasePrompt: e.base.info}
 		})
 		if steerOut != nil && steerOut.halt != "" {
 			// A reflex answered: the reply is its message, and no model is called.

@@ -71,6 +71,19 @@ never reported without a successful result. Its slot budget is Nanite's own
 (`universalBudget`, 1,000 tokens) because the library default of 550 is
 smaller than the prompt.
 
+A host can replace it: `agent.Options.BasePrompt` (nil keeps the built-in
+text, `""` means none), or on the command line `--system-prompt` /
+`--system-prompt-file` and the settings keys `systemPrompt` /
+`systemPromptFile` (see [headless.md](headless.md#claude-codes-flags)). The
+replacement is fixed when the agent opens and used by every conversation,
+subtasks included, so the prefix stays byte-stable. A replacement larger
+than 1,000 tokens gets a Universal budget of its own size, so it is never
+trimmed. With no base prompt the Universal slot is left out and the System
+slot opens the prefix. Each turn's `SlotsAssembled` event carries the base
+prompt's source label, a 12-hex-digit SHA-256 digest and its size, and the
+runtime event log records it as an `agent.delta` with `phase: base_prompt`
+once per session, so an eval can attribute results to it.
+
 The other layers add to it:
 
 | Layer | Slot | Holds |

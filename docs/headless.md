@@ -62,8 +62,9 @@ These take the values `claude -p` takes, so the same argv drives either:
 | `--dangerously-skip-permissions` | `bypassPermissions` |
 | `--mcp-config <file or JSON>` | MCP servers in `.mcp.json`'s shape, added over the agent directory's; repeatable |
 | `--strict-mcp-config` | only the `--mcp-config` servers |
+| `--system-prompt <text>`, `--system-prompt-file <path>` | replaces Nanite's base prompt (the Universal slot); `--system-prompt ""` sends none. Over the settings keys `systemPrompt` / `systemPromptFile`; the two flags cannot be combined |
 | `--append-system-prompt <text>`, `--append-system-prompt-file <path>` | instructions after the agent's own (the Context slot) |
-| `--settings <file or JSON>` | `permissions.allow` / `ask` / `deny` in claude's rule syntax, `permissions.defaultMode`, `permissions.additionalDirectories`, `env`, `model`, `hooks` ([hooks](hooks.md)). Other keys (sandbox, ...) are named on stderr and ignored. |
+| `--settings <file or JSON>` | `permissions.allow` / `ask` / `deny` in claude's rule syntax, `permissions.defaultMode`, `permissions.additionalDirectories`, `env`, `model`, `hooks` ([hooks](hooks.md)), and `systemPrompt` (text) or `systemPromptFile` (a path, relative to the settings file) to replace the base prompt. Other keys (sandbox, ...) are named on stderr and ignored. |
 | `--add-dir <dir>` | another directory the file tools may use; repeatable |
 | `--plugin-dir <dir>` | the plugin's `skills/` are offered (the agent's own skill of a name wins) |
 | `--permission-prompt-tool mcp__<server>__<tool>` | approvals go to that MCP tool (below) |

@@ -81,3 +81,29 @@ func TestRuntimeIntegrityEvent(t *testing.T) {
 		t.Fatalf("payload %s", sink[0].Payload)
 	}
 }
+
+func TestRuntimeBasePromptEvent(t *testing.T) {
+	var sink recordSink
+	runtime := NewRuntime(&sink, slog.Default())
+	builtin := BasePrompt{Source: "builtin", Digest: "0123456789ab", Tokens: 600}
+	replaced := BasePrompt{Source: "file variant.md", Digest: "ba9876543210", Tokens: 40}
+	// Once per session, then again only when it changes.
+	for _, base := range []BasePrompt{builtin, builtin, replaced} {
+		runtime.Observe(t.Context(), "conversation", "turn", SlotsAssembled{BasePrompt: base})
+	}
+	if len(sink) != 2 {
+		t.Fatalf("events %+v", sink)
+	}
+	for i, want := range []BasePrompt{builtin, replaced} {
+		var p struct {
+			Phase, Source, Digest string
+			Tokens                int
+		}
+		if err := json.Unmarshal(sink[i].Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		if sink[i].Kind != runtimeevents.KindAgentDelta || p.Phase != "base_prompt" || p.Source != want.Source || p.Digest != want.Digest || p.Tokens != want.Tokens {
+			t.Fatalf("event %d: %s %s", i, sink[i].Kind, sink[i].Payload)
+		}
+	}
+}

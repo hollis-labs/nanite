@@ -28,18 +28,25 @@ import (
 type claudeFlags struct {
 	model, permissionMode, settings, promptTool string
 	appendPrompt, appendPromptFile              string
+	systemPrompt, systemPromptFile              string
 	mcpConfig, addDirs, pluginDirs              []string
 	settingSources                              string
 	skipPermissions, strictMCP                  bool
+	// changed reports a flag given on the command line, to tell --system-prompt "" from no
+	// flag; nil when no command line was parsed (ACP).
+	changed func(name string) bool
 }
 
 func (f *claudeFlags) register(cmd *cobra.Command) {
 	fl := cmd.Flags()
+	f.changed = fl.Changed
 	fl.StringVar(&f.model, "model", "", "Model for this run, over host.yaml and providers.yaml's chat selection")
 	fl.StringVar(&f.permissionMode, "permission-mode", "", "default, acceptEdits (accept-edits), plan, or bypassPermissions (yolo)")
 	fl.BoolVar(&f.skipPermissions, "dangerously-skip-permissions", false, "Run every tool without asking (--permission-mode bypassPermissions)")
 	fl.StringArrayVar(&f.mcpConfig, "mcp-config", nil, "MCP servers to add, a .mcp.json-shaped file or inline JSON; repeatable")
 	fl.BoolVar(&f.strictMCP, "strict-mcp-config", false, "Use only the --mcp-config servers, not the agent directory's .mcp.json")
+	fl.StringVar(&f.systemPrompt, "system-prompt", "", "Replace Nanite's base prompt with this text (\"\" for none), over settings' systemPrompt")
+	fl.StringVar(&f.systemPromptFile, "system-prompt-file", "", "Like --system-prompt, from a file")
 	fl.StringVar(&f.appendPrompt, "append-system-prompt", "", "Instructions added after the agent's own")
 	fl.StringVar(&f.appendPromptFile, "append-system-prompt-file", "", "Like --append-system-prompt, from a file")
 	fl.StringVar(&f.settings, "settings", "", "A claude settings file or inline JSON: permissions (allow, ask, deny, defaultMode, additionalDirectories), env and model are used")
@@ -112,6 +119,9 @@ func (f *claudeFlags) apply(app *module.App, dir string, stderr io.Writer, o *ag
 		return nil, noop, err
 	}
 	var userHooks, projectHooks [][]agent.Hook
+	// The base prompt: --system-prompt[-file], else the nearest settings file that sets one,
+	// else the built-in one.
+	var prompt basePrompt
 	for _, src := range sources {
 		one, err := headless.ReadSettings(src)
 		if err != nil {
@@ -138,6 +148,12 @@ func (f *claudeFlags) apply(app *module.App, dir string, stderr io.Writer, o *ag
 			return nil, noop, fmt.Errorf("settings %s: %w", settingsName(src), err)
 		}
 		o.PermissionRules = append(o.PermissionRules, rules...)
+		switch {
+		case one.SystemPrompt != nil:
+			prompt = basePrompt{text: one.SystemPrompt, source: "settings " + settingsName(src)}
+		case one.SystemPromptFile != "":
+			prompt = basePrompt{file: one.SystemPromptFile}
+		}
 		settings.Model = firstNonEmpty(one.Model, settings.Model)
 		settings.Permissions.DefaultMode = firstNonEmpty(one.Permissions.DefaultMode, settings.Permissions.DefaultMode)
 		settings.Permissions.AdditionalDirectories = append(settings.Permissions.AdditionalDirectories, one.Permissions.AdditionalDirectories...)
@@ -162,6 +178,17 @@ func (f *claudeFlags) apply(app *module.App, dir string, stderr io.Writer, o *ag
 		return nil, noop, err
 	}
 	o.MCPServers, o.StrictMCP = mcp.Servers, f.strictMCP
+	switch {
+	case f.systemPromptSet() && f.systemPromptFile != "":
+		return nil, noop, errors.New("--system-prompt and --system-prompt-file cannot be used together")
+	case f.systemPromptSet():
+		prompt = basePrompt{text: &f.systemPrompt, source: "--system-prompt"}
+	case f.systemPromptFile != "":
+		prompt = basePrompt{file: f.systemPromptFile}
+	}
+	if o.BasePrompt, o.BasePromptSource, err = prompt.resolve(); err != nil {
+		return nil, noop, err
+	}
 	if f.appendPrompt != "" {
 		o.Instructions = append(o.Instructions, f.appendPrompt)
 	}
@@ -203,6 +230,30 @@ func (f *claudeFlags) apply(app *module.App, dir string, stderr io.Writer, o *ag
 		return nil, noop, err
 	}
 	return gate, gate.Close, nil
+}
+
+// systemPromptSet reports whether --system-prompt was given, "" included.
+func (f *claudeFlags) systemPromptSet() bool {
+	return f.changed != nil && f.changed("system-prompt")
+}
+
+// basePrompt is where the base prompt comes from: text (nil for the built-in one) or a file.
+type basePrompt struct {
+	text         *string
+	file, source string
+}
+
+// resolve returns the base prompt for agent.Options: nil for the built-in one, and its label.
+func (b basePrompt) resolve() (*string, string, error) {
+	if b.file == "" {
+		return b.text, b.source, nil
+	}
+	raw, err := os.ReadFile(b.file) // #nosec G304 -- named on the command line or in a settings file.
+	if err != nil {
+		return nil, "", fmt.Errorf("system prompt file: %w", err)
+	}
+	text := string(raw)
+	return &text, "file " + b.file, nil
 }
 
 // settingsName is a settings source as messages name it: inline JSON or a file path.

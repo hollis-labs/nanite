@@ -175,7 +175,29 @@ is steered before intake, a halted message is not planned, and
 Every slot except the agent's instructions has a token budget (estimated at
 about 4 bytes a token). `agent.SlotBudget(name)` reports it, so a host can
 size what it writes. `Options.SlotBudgets` overrides it per slot; the
-Universal slot, which holds the base prompt, keeps its own.
+Universal slot, which holds the base prompt, keeps its own: 1,000 tokens, or
+the size of a larger replacement (below).
+
+## Replacing the base prompt
+
+`Options.Instructions` adds to the agent's instructions. To replace Nanite's
+base prompt (`agent.DefaultBasePrompt`, the Universal slot), set
+`Options.BasePrompt`:
+
+```go
+opts.BasePrompt = agent.BasePromptText(variantText) // replace
+opts.BasePrompt = agent.BasePromptText("")          // no base prompt at all
+opts.BasePrompt = nil                                // the built-in one (default)
+opts.BasePromptSource = "eval/lens-v1"               // optional label for traces
+```
+
+It is a `*string` so that "replace with nothing" differs from "not set".
+The text is fixed when the agent opens and every conversation uses it,
+subtasks included; it is sent byte for byte the same on every turn, so the
+prompt cache holds. A replacement over 1,000 tokens gets a Universal budget
+of its own size. `Agent.BasePrompt()` and each `SlotsAssembled` event report
+which one is in use (`BasePromptInfo`: `Source`, which is `builtin`, your
+label or `replaced`; a 12-hex-digit SHA-256 `Digest`; estimated `Tokens`).
 
 An entry that does not fit what is left of its slot is never dropped
 without a trace. In order, the default selector:

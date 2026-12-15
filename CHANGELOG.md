@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`write_file` creates missing parent directories.** Writing `replies/x.md` into a workspace
+  without `replies/` used to fail with `openat replies/.nanite-write-<id>: no such file or
+  directory`; it now creates the directories, as Claude Code's and OpenCode's write tools do. They
+  are created only through the workspace root's handle (WorkDir and AddDirs), after the existing
+  checks: a path that leaves the roots by `..`, an absolute path or a symbolic link, or that names
+  a protected location, is still refused and creates nothing. A file standing where a directory
+  should be, or a directory that cannot be written, is reported by its workspace path, and write
+  errors name the requested file instead of the temporary one. `edit_file` only edits existing
+  files and is unchanged.
 - **Workspace boot and evaluation controls.** The public `workspace` package
   exposes CLI discovery and defaults. Workspace runs discover fallback
   skill folders. Agent profiles can select base prompts by model and child

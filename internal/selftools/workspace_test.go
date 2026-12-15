@@ -142,3 +142,92 @@ func TestWorkspaceErrorsDoNotLeakHostPath(t *testing.T) {
 		t.Errorf("list error lost the relative path: %v", listFile)
 	}
 }
+
+// write_file creates the missing directories above a new file, inside the
+// workspace and with the same confinement as any other write.
+func TestWriteCreatesParentDirectories(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	extra := filepath.Join(base, "extra")
+	for _, dir := range []string{root, extra} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(base, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	w := workspace{roots: []string{root, extra}}
+	ctx := t.Context()
+
+	for path, want := range map[string]string{
+		"replies/first.md":                    filepath.Join(root, "replies", "first.md"),
+		"a/b/c/deep.txt":                      filepath.Join(root, "a", "b", "c", "deep.txt"),
+		filepath.Join(extra, "new", "x.txt"):  filepath.Join(extra, "new", "x.txt"),
+		filepath.Join(root, "abs", "y.txt"):   filepath.Join(root, "abs", "y.txt"),
+		"replies/../replies/second/third.txt": filepath.Join(root, "replies", "second", "third.txt"),
+	} {
+		if _, err := w.write(ctx, writeArgs{Path: path, Content: "hello"}); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+		if got, err := os.ReadFile(want); err != nil || string(got) != "hello" { // #nosec G304 -- under t.TempDir.
+			t.Fatalf("%s = %q, %v", want, got, err)
+		}
+	}
+	if got, err := w.read(ctx, pathArgs{Path: "replies/first.md"}); err != nil || got != "hello" {
+		t.Fatalf("read back = %q, %v", got, err)
+	}
+
+	// Paths that leave the workspace, by "..", absolute path or a symbolic
+	// link, are refused and create no directory anywhere.
+	for path, want := range map[string]string{
+		"../escaped/x.txt":                       "outside the workspace",
+		"new/../../escaped/x.txt":                "outside the workspace",
+		filepath.Join(base, "escaped", "x.txt"):  "outside the workspace",
+		"link/escaped/x.txt":                     "symbolic link",
+		"link/workspace/inside/x.txt":            "symbolic link",
+		"sub/.git/hooks/pre-commit":              "protected workspace path",
+		filepath.Join(".nanite", "new", "x.txt"): "protected workspace path",
+	} {
+		_, err := w.write(ctx, writeArgs{Path: path, Content: "planted"})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("write %s: error = %v, want %q", path, err, want)
+		}
+	}
+	for _, dir := range []string{filepath.Join(base, "escaped"), filepath.Join(root, "inside"), filepath.Join(root, "sub"), filepath.Join(root, ".nanite")} {
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Errorf("%s was created: %v", dir, err)
+		}
+	}
+
+	// A file standing where a parent directory would go is reported by its
+	// workspace path.
+	if _, err := w.write(ctx, writeArgs{Path: "replies/first.md/x/y.txt", Content: "y"}); err == nil ||
+		!strings.Contains(err.Error(), "not a directory") || strings.Contains(err.Error(), root) {
+		t.Errorf("write under a file: %v", err)
+	}
+}
+
+// A directory the process cannot write to still refuses a write, whether the
+// file goes in it or below it, and nothing is created.
+func TestWriteParentPermissionDenied(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	root := t.TempDir()
+	locked := filepath.Join(root, "locked")
+	if err := os.Mkdir(locked, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0700) }) // #nosec G302 -- lets t.TempDir remove it.
+	w := workspace{roots: []string{root}}
+	for _, path := range []string{"locked/x.txt", "locked/new/x.txt"} {
+		_, err := w.write(t.Context(), writeArgs{Path: path, Content: "x"})
+		if err == nil || !strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), root) {
+			t.Errorf("write %s: %v", path, err)
+		}
+	}
+	if entries, err := os.ReadDir(locked); err != nil || len(entries) != 0 {
+		t.Errorf("locked directory = %v, %v", entries, err)
+	}
+}

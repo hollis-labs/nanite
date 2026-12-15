@@ -164,7 +164,37 @@ func (w workspace) write(ctx context.Context, args writeArgs) (string, error) {
 		return "", err
 	}
 	defer func() { _ = root.Close() }() // Closing the directory handle does not commit writes.
+	if err := makeParents(ctx, root, path); err != nil {
+		return "", err
+	}
 	return "File written.", writeRegular(ctx, root, path, args.Content)
+}
+
+// makeParents creates the missing directories above a file write_file is
+// about to create, as other agents' write tools do. It works through the
+// workspace root's handle, so it cannot create anything outside that root
+// (os.Root refuses ".." and symbolic links that leave it), and resolve has
+// already refused protected names and symbolic links on the path.
+func makeParents(ctx context.Context, root *os.Root, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if dir == "." {
+		return nil
+	}
+	if info, err := root.Lstat(dir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("parent %s is not a directory", filepath.ToSlash(dir))
+		}
+		return nil
+	}
+	if err := root.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("create parent directory %s: %w", filepath.ToSlash(dir), relativeError(err, dir))
+	}
+	// Check again now that the directories exist: a symbolic link raced into
+	// the path would still be confined by root, but refuse it as resolve does.
+	return verifyPath(root, path)
 }
 
 func (w workspace) edit(ctx context.Context, args editArgs) (string, error) {
@@ -203,7 +233,8 @@ func writeRegular(ctx context.Context, root *os.Root, path, text string) error {
 	temp := filepath.Join(filepath.Dir(path), ".nanite-write-"+store.NewID(time.Now()))
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		return err
+		// Name the file the model asked for, not the temporary file.
+		return relativeError(err, path)
 	}
 	defer func() { _ = root.Remove(temp) }() // Rename already removes the temporary path on success.
 	if _, err := io.WriteString(file, text); err != nil {

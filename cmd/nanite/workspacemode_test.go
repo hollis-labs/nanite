@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/hollis-labs/nanite/internal/headless/headlesstest"
+	"github.com/hollis-labs/nanite/workspace"
 )
 
 // wsGateway is a local OpenAI-compatible model that gives the steps in order (then "fin") and
@@ -283,5 +284,41 @@ func TestAgentDirectoriesAreNotWorkspaces(t *testing.T) {
 	_, given, _, _ := extractDirGiven([]string{"--agent-dir", agentDir, "-p", "x"})
 	if !given {
 		t.Fatal("--agent-dir not seen")
+	}
+}
+
+// Exercise rendered seat discovery through the CLI and inspect what actually
+// reaches a Chat Completions endpoint, including an explicit zero temperature.
+func TestWorkspaceSeatModelControls(t *testing.T) {
+	f := newWSFixture(t)
+	g := newWSGateway(t)
+	agentMD := strings.Replace(workspace.DefaultAgent, "continuity:", `extensions:
+  dev.hollis-labs.nanite/runtime:
+    version: "1"
+    area: harness_profile
+    data:
+      sampling: {temperature: 0, seed: 17}
+      base_prompts:
+        - {model: "home-*", file: prompts/home.md}
+continuity:`, 1)
+	writeFile(t, filepath.Join(f.home, "agent.md"), agentMD)
+	writeFile(t, filepath.Join(f.home, "prompts", "home.md"), "HOME-RULE")
+	writeFile(t, filepath.Join(f.ws, ".claude", "settings.json"), `{"model":"other-model"}`)
+	writeFile(t, filepath.Join(f.ws, ".claude", "skills", "other", "SKILL.md"), "---\nname: other\ndescription: OTHER-LISTING\n---\nOTHER-BODY")
+	writeFile(t, filepath.Join(f.ws, ".agents", "skills", "seat", "SKILL.md"), "---\nname: seat\ndescription: SEAT-LISTING\n---\nSEAT-BODY")
+	if _, stderr, err := runWS(t, f.ws, "", "-p", "hello", "--output-format", "stream-json"); err != nil {
+		t.Fatalf("%v: %s", err, stderr)
+	}
+	reqs := g.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("got %d requests", len(reqs))
+	}
+	req := reqs[0]
+	if req["model"] != "home-model" || req["temperature"] != float64(0) || req["seed"] != float64(17) {
+		t.Fatalf("model settings: %v %v %v", req["model"], req["temperature"], req["seed"])
+	}
+	sys := systemText(t, req)
+	if !strings.Contains(sys, "HOME-RULE") || !strings.Contains(sys, "SEAT-LISTING") || !strings.Contains(sys, "OTHER-LISTING") || strings.Contains(sys, "SEAT-BODY") || strings.Contains(sys, "OTHER-BODY") {
+		t.Fatalf("unexpected bootstrap: %s", sys)
 	}
 }

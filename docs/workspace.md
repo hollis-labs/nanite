@@ -40,7 +40,7 @@ The agent reads, in this order, each one more specific than the last:
 These all add to Nanite's base prompt, which comes first. To replace the base prompt itself, use
 `--system-prompt <text>` or `--system-prompt-file <path>` (`--system-prompt ""` for none), or set
 `systemPrompt` or `systemPromptFile` in a settings file (below). The flag wins, then the nearest
-settings file that sets one, then the built-in base prompt.
+settings file that sets one, then the [home agent’s model rules](agent-directory.md#base-prompts-and-sampling), then the built-in base prompt.
 
 Files are read when a session starts and are at most 1 MiB each.
 
@@ -52,7 +52,8 @@ A directory between `$HOME` and the workspace can hold:
 | --- | --- |
 | `.nanite/settings.json` | `model`, `permissions` (`allow`, `ask`, `deny` in claude's rule syntax, `defaultMode`, `additionalDirectories`), `env`, `hooks` ([hooks](hooks.md)), and `systemPrompt` or `systemPromptFile` (relative to the file's directory) to replace the base prompt: the same keys as `--settings` |
 | `.mcp.json` | MCP servers, in claude's shape |
-| `.nanite/skills/<name>/SKILL.md` | skills |
+| `.nanite/skills/<name>/SKILL.md` | Nanite skills |
+| `.agents/skills/<name>/SKILL.md`, `.claude/skills/<name>/SKILL.md` | fallback skill directories |
 
 `~/.nanite/settings.json` is the global settings file. The closest directory wins: settings are
 applied home first, then from the outermost directory in, so a nearer `model` or `defaultMode`
@@ -61,6 +62,52 @@ then allow, as always). A nearer `.mcp.json` server replaces one of the same nam
 `.mcp.json` comes under all of them. The command line comes last: `--model`, `--permission-mode`,
 `--settings`, `--mcp-config` (with `--strict-mcp-config`, only these servers) and the rest win
 over the files.
+
+## Rendered seats and embedding
+
+Within one directory, Nanite resolves a skill name in `.nanite/skills` first,
+then `.agents/skills`, then `.claude/skills`. The closest project directory
+wins across layers. An authored skill in the agent directory always wins.
+Use ordinary directories and files for the rendered copies.
+
+Render Nanite hooks and translated permissions into the seat’s
+`.nanite/settings.json`. Render trusted subtask definitions into
+`$NANITE_HOME/variants/<name>.md` using the [variant format](agent-directory.md#subtask-variants).
+Use a dedicated home per seat for isolation. Nanite does not load
+`.claude/settings.json` or `.claude/agents/` automatically. Review the
+commands, permissions, and MCP servers in a rendered seat before running it.
+
+Embedders can import `github.com/hollis-labs/nanite/workspace` for the CLI's
+defaults and discovery logic. Provide absolute paths and a session ID.
+This example keeps the host in charge of the policy and tool configuration.
+
+```go
+func seatOptions(home, cwd, userHome, id string) (agent.Options, error) {
+    if _, err := workspace.EnsureHome(home, workspace.DefaultAgent, workspace.DefaultHost); err != nil {
+        return agent.Options{}, err
+    }
+    data, err := workspace.SessionDir(home, cwd, id)
+    if err != nil {
+        return agent.Options{}, err
+    }
+    layers, err := workspace.Instructions(home, cwd, userHome)
+    if err != nil {
+        return agent.Options{}, err
+    }
+    project := workspace.FindProject(home, cwd, userHome)
+    opts := agent.Options{Dir: home, WorkDir: cwd, DataDir: data, HideDir: true,
+        AddSkillDirs: project.SkillDirs, GlobalSkillsDir: "-"}
+    for _, l := range layers {
+        opts.Instructions = append(opts.Instructions, l.Text)
+    }
+    return opts, nil
+}
+```
+
+`GlobalSkillsDir: "-"` excludes unrelated user skills from isolated trials.
+`FindProject` also lists settings and MCP files. The example leaves those
+unapplied. Configure the desired permissions, hooks, providers, and tools
+on the returned options before calling `agent.Open`.
 
 ## Sessions
 

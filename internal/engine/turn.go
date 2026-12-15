@@ -27,6 +27,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/permission"
 	"github.com/hollis-labs/nanite/internal/provider/failure"
 	"github.com/hollis-labs/nanite/internal/provider/keepalive"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 	"github.com/hollis-labs/nanite/internal/provider/station"
 	"github.com/hollis-labs/nanite/internal/recover"
 	"github.com/hollis-labs/nanite/internal/recovery"
@@ -40,9 +41,13 @@ import (
 )
 
 type execution struct {
-	toolPolicy  toolpolicy.Policy
-	spawnPolicy toolpolicy.Policy
-	filtered    map[string]bool
+	instructionDirs map[string]bool
+	hintMu          sync.Mutex
+	lastHint        time.Time
+	manifest        events.ContextManifest
+	toolPolicy      toolpolicy.Policy
+	spawnPolicy     toolpolicy.Policy
+	filtered        map[string]bool
 	// toolPkgs are the agent's tool packages, read for this turn, and
 	// pkgNotes what an approval prompt shows about each, by package name.
 	toolPkgs   map[string]authored.ToolPackage
@@ -64,6 +69,7 @@ type execution struct {
 	parent          *string
 	validators      map[string]recover.Validator
 	catalog         map[string]tools.Tool
+	aliases         map[string]string // model name to canonical tool name
 	specs           []llmtypes.ToolDefinition
 	deferredSpecs   map[string]llmtypes.ToolDefinition
 	described       map[string]bool
@@ -75,6 +81,7 @@ type execution struct {
 	// request and lastRequestEstimate what Nanite estimated for it; their
 	// ratio calibrates the compaction check.
 	lastRequestTokens, lastRequestEstimate int
+	advertisedTokens                       int
 	// schemaTokens is the estimated size of this turn's tool schemas.
 	schemaTokens int
 	// warnedStatic is set once the turn has warned that fixed content alone
@@ -180,6 +187,11 @@ func (e *Engine) execute(ctx context.Context, r *Run, info store.Conversation, i
 	tr.rec.HooksRun = e.hooksRun(&tr.hooks)
 	// Writing the record must never keep the run from finishing.
 	_ = e.panics.Call("trace", func() error { e.writeTrace(ctx, tr.rec, tr.x, result, err); return nil }, panics.With("conversation", info.ID), panics.With("run", r.id))
+	if tr.x != nil && tr.x.manifest.Schema != "" {
+		r.emit(ctx, func(meta events.EventMeta) events.Event {
+			return events.ContextRecorded{EventMeta: meta, Manifest: tr.x.manifest}
+		})
+	}
 	endSpan()
 	terminal := r.terminal(result, err)
 	r.report(context.WithoutCancel(ctx), terminal)
@@ -330,11 +342,11 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	// Compaction summaries use their own selection, or else the provider and
 	// model this turn runs on.
 	summaryProvider, summaryModel := model, modelName
-	if sel, ok := def.Use[authored.UseSummarizer]; ok {
-		if summaryProvider, sel, err = e.resolve(def, authored.UseSummarizer, sel); err != nil {
+	if summarySelection, ok := def.Use[authored.UseSummarizer]; ok {
+		if summaryProvider, summarySelection, err = e.resolve(def, authored.UseSummarizer, summarySelection); err != nil {
 			return events.Result{}, err
 		}
-		summaryModel = sel.Model
+		summaryModel = summarySelection.Model
 	}
 	// The selected model is the one this turn asks for and reports in the
 	// environment slot.
@@ -395,7 +407,8 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	if !e.cfg.Builtins.Has(tools.BuiltinSkills) {
 		skillListing = "" // Without the skill tools a listing would name things the agent cannot load.
 	}
-	assembled, err := e.assemble(ctx, input, slots.TurnInfo{ConversationID: info.ID, TurnID: r.id, UserText: input.Text, Role: info.Role}, def, state, prev, skillListing, variant.Prompt, pdp.Mode(), warnings, pending)
+	base := e.turnBase(def, variant.Name)
+	assembled, err := e.assemble(ctx, input, slots.TurnInfo{ConversationID: info.ID, TurnID: r.id, UserText: input.Text, Role: info.Role, Provider: sel.Provider, Model: sel.Model}, def, base, state, prev, skillListing, variant.Prompt, pdp.Mode(), warnings, pending)
 	if err != nil {
 		return events.Result{}, err
 	}
@@ -414,6 +427,7 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	}
 	x.shared = sharedBudget(ctx, depth, e.cfg.TurnTokenBudget)
 	tr.x = x
+	x.initManifest(base.info, tr.rec.Provider, tr.rec.Model, catalog, steerOut)
 	tr.rec.Slots, tr.rec.Trimmed = traceSlots(assembled, e.scrub.Text)
 	if err := x.prepareTools(hostTools, mcpTools, catalog); err != nil {
 		return events.Result{}, err
@@ -515,7 +529,7 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		e.previous[info.ID] = assembled.Hashes
 		e.mu.Unlock()
 		r.emit(ctx, func(meta events.EventMeta) events.Event {
-			return events.SlotsAssembled{EventMeta: meta, Report: assembled.Report, BasePrompt: e.base.info}
+			return events.SlotsAssembled{EventMeta: meta, Report: assembled.Report, BasePrompt: base.info}
 		})
 		if steerOut != nil && steerOut.halt != "" {
 			// A reflex answered: the reply is its message, and no model is called.
@@ -617,6 +631,7 @@ type step struct {
 }
 
 func (x *execution) generate(ctx context.Context) error {
+	ctx = sampling.With(ctx, x.manifest.RequestedSampling)
 	// Text-only conversations need the same threshold check as tool turns,
 	// before sending their first request. History and in-turn context are
 	// now loaded and the window includes the offered tool schemas.
@@ -649,18 +664,19 @@ func (x *execution) generate(ctx context.Context) error {
 			return attempt{}, runloop.Terminate
 		}
 		req := llmtypes.ChatRequest{Model: x.definition.Runtime.Model, MaxTokens: x.definition.Runtime.MaxOutputTokens,
-			SlotBlocks: blocks, Messages: requestMessages(x.messages, x.messageIDs), Tools: x.specs, CacheHints: x.cacheHints()}
+			SlotBlocks: blocks, Messages: x.modelMessages(), Tools: x.specs, CacheHints: x.cacheHints()}
 		lastRequest = req
 		safeModel := x.engine.scrub.Text(req.Model)
 		spanCtx, endSpan := events.ModelSpan(ctx, safeModel)
 		callCtx, cancelCall := context.WithCancel(keepalive.WithIdle(spanCtx, x.engine.idleTimeout()))
 		cancel := func() { cancelCall(); endSpan() }
-		x.estimateRequest()
+
 		if err := x.engine.checkDaily(); err != nil {
 			cancel()
 			runErr = err
 			return attempt{}, runloop.Terminate
 		}
+		x.recordRequest(ctx, "chat", req)
 		stream, err := x.provider.StreamChat(callCtx, req)
 		if err != nil {
 			cancel()
@@ -792,6 +808,23 @@ func (x *execution) retry(ctx context.Context, err error, retries *int, runErr *
 }
 
 func (x *execution) compact(ctx context.Context, force bool) (retErr error) {
+	// A narrow request window alone may already avoid compaction. If the
+	// visible tail still overflows, summarize against the full transcript so
+	// that a durable through-message marker never skips unexamined history.
+	if !force && x.definition.ContextSettings.HistoryTurns > 0 {
+		window := x.assembled.Window
+		raw, err := json.Marshal(x.modelMessages())
+		if err != nil {
+			return err
+		}
+		window.SetContent(ctxpkg.SlotConversation, string(raw))
+		restore := x.calibrate(window)
+		need := x.needsCompaction(window)
+		restore()
+		if !need {
+			return nil
+		}
+	}
 	est := ctxpkg.DefaultEstimator{}
 	raw, err := json.Marshal(x.messages)
 	if err != nil {
@@ -882,7 +915,9 @@ func (x *execution) compact(ctx context.Context, force bool) (retErr error) {
 		return err
 	}
 	keep := x.keepTokens(window)
-	summarizer := &capturingSummarizer{Summarizer: ctxpkg.NewProviderSummarizer(summaryProvider, summaryModel), messages: x.messages, structure: x.messages, messageIDs: x.messageIDs, model: x.engine.scrub.Text(summaryModel),
+	summarizer := &capturingSummarizer{observe: func(ctx context.Context, prompt string, input []llmtypes.ChatMessage) {
+		x.recordRequest(ctx, "summary", llmtypes.ChatRequest{Model: summaryModel, SystemPrompt: prompt, Messages: input})
+	}, Summarizer: ctxpkg.NewProviderSummarizer(summaryProvider, summaryModel), messages: x.messages, structure: x.messages, messageIDs: x.messageIDs, model: x.engine.scrub.Text(summaryModel),
 		prompt: prompt, keepTokens: keep, inputTokens: x.engine.cfg.CompactionInputTokens,
 		// A summary is model spend too. The summarizer's Complete call
 		// reports no usage, so the shared budget is charged an estimate.
@@ -1007,6 +1042,7 @@ func (x *execution) compact(ctx context.Context, force bool) (retErr error) {
 }
 
 type capturingSummarizer struct {
+	observe func(context.Context, string, []llmtypes.ChatMessage)
 	ctxpkg.Summarizer
 	messages []llmtypes.ChatMessage
 	// structure is the history before the pipeline's stages, which still
@@ -1052,6 +1088,9 @@ func (s *capturingSummarizer) Summarize(ctx context.Context, prompt string, span
 	input := summaryInput(span[:end], s.inputTokens)
 	spanCtx, endSpan := events.ModelSpan(ctx, s.model)
 	defer endSpan()
+	if s.observe != nil {
+		s.observe(ctx, prompt, input)
+	}
 	summary, err := s.Summarizer.Summarize(spanCtx, prompt, input)
 	if s.spend != nil && err == nil {
 		// A failed summary call is not charged: it reports nothing to count.
@@ -1118,6 +1157,7 @@ func (x *execution) consume(ctx context.Context, stream <-chan llmtypes.StreamEv
 				continue
 			}
 			tool := *ev.ToolUse
+			tool.Name = x.canonicalName(tool.Name)
 			args := tool.Input
 			if args == nil {
 				args = make(map[string]any)

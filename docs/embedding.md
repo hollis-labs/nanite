@@ -187,17 +187,19 @@ base prompt (`agent.DefaultBasePrompt`, the Universal slot), set
 ```go
 opts.BasePrompt = agent.BasePromptText(variantText) // replace
 opts.BasePrompt = agent.BasePromptText("")          // no base prompt at all
-opts.BasePrompt = nil                                // the built-in one (default)
+opts.BasePrompt = nil                                // authored rules, then the built-in one
 opts.BasePromptSource = "eval/lens-v1"               // optional label for traces
 ```
 
 It is a `*string` so that "replace with nothing" differs from "not set".
-The text is fixed when the agent opens and every conversation uses it,
+An explicit replacement is fixed when the agent opens and every conversation uses it,
 subtasks included; it is sent byte for byte the same on every turn, so the
 prompt cache holds. A replacement over 1,000 tokens gets a Universal budget
-of its own size. `Agent.BasePrompt()` and each `SlotsAssembled` event report
-which one is in use (`BasePromptInfo`: `Source`, which is `builtin`, your
-label or `replaced`; a 12-hex-digit SHA-256 `Digest`; estimated `Tokens`).
+of its own size. `Agent.BasePrompt()` reports the host fallback. For the
+actual choice on each turn, read `SlotsAssembled.BasePrompt`. It contains
+`Source`, a 12-hex-digit SHA-256 `Digest` and estimated `Tokens`. See
+[base prompts and sampling](agent-directory.md#base-prompts-and-sampling)
+and [workspace boot for embedders](workspace.md#rendered-seats-and-embedding).
 
 An entry that does not fit what is left of its slot is never dropped
 without a trace. In order, the default selector:
@@ -209,6 +211,89 @@ without a trace. In order, the default selector:
 Every trim and omission is logged as a warning. It is also reported in
 `SlotsAssembled` (`SlotTrim` and `SlotSkip`), in the `nanite.slots`
 activity, and in the trace's `trimmed` list.
+
+## Recall for Agent Lab
+
+Leave `SlotMemory` empty by default. Automatic Tesseract retrieval would
+make the baseline depend on a changing external corpus and could expose
+another trial's results. The embedding host owns authorization, retrieval,
+and the choice to send recalled text to a provider.
+
+For a recall experiment, freeze a Tesseract snapshot, filter it to the
+current principal and workspace, and select a short excerpt with an opaque
+source ID. Set a budget before opening the agent. For example, on new options
+and a single input, use the following settings.
+
+```go
+opts.SlotBudgets = map[agent.SlotName]int{agent.SlotMemory: 512}
+opts.SlotPlacement = map[agent.SlotName]agent.SlotPlacement{
+    agent.SlotMemory: agent.SlotInTurn,
+}
+// After agent.Open and NewConversation, with an authorized excerpt:
+run, err := conversation.Send(ctx, agent.Input{
+    Text: question,
+    Slots: []agent.SlotUpdate{{
+        Slot: agent.SlotMemory,
+        Entry: agent.SlotEntry{
+            Owner: "recall", Key: sourceID,
+            Content: "Retrieved evidence (" + sourceID + "):\n" + excerpt,
+        },
+    }},
+})
+```
+
+This placement keeps variable recall out of the cached system prefix. It
+persists the excerpt in the transcript, including in any subsequent fork
+whose prefix contains that message. Exclude secrets. Compare the same task
+with and without the entry, and save the snapshot version, source IDs and
+`SlotsAssembled` dispositions alongside the result.
+
+For live retrieval, register an `agent.SlotSource` in `Options.SlotSources`.
+Implement `Name() string` and
+`Slots(context.Context, agent.SlotTurnInfo) ([]agent.SlotUpdate, error)`.
+Check the conversation and role before each lookup, including on subtasks.
+A source error fails the turn before inference. Returning no updates leaves
+the slot unchanged.
+
+## Directory instructions on read
+
+Set `Options.NestedInstructions` only for a trusted, explicit `WorkDir`.
+The default is off. After a successful built-in `read_file`, Nanite can
+append the containing directory's `AGENTS.md` as untrusted tool content.
+Root instructions belong in the workspace boot. The lookup never walks up
+the tree or extends into extra roots outside `WorkDir`. It skips symlinks,
+protected paths, invalid text, files over 4,096 bytes, and implicit reads
+that would require approval. A separate `PreToolUse` check can suppress
+the lookup, including by requesting a rewrite. The original read's
+`PostToolUse` sees the combined result.
+
+Reads run in model order when this option is enabled. Only the first four
+distinct nested directories per turn are considered, once each, including
+misses and explicit reads of `AGENTS.md`. The same directory can contribute
+again on a later turn.
+
+## Forking a completed prefix
+
+Use `branch, err := conversation.Fork(ctx, throughTurnID)` to repeat the next
+decision from a known boundary. Select the **last completed turn before**
+the decision using `Message.TurnID` from `conversation.History(ctx)`. The
+boundary is inclusive. The source must be a root chat with no active run or
+integrity check. All turns in the prefix must have completed successfully.
+A missing boundary or an unsafe source transcript fails the fork.
+
+The new chat has fresh conversation, turn and message IDs. It preserves the
+ordered content blocks, tool call/result pairs and compaction summaries of
+the prefix without invoking a model or tool. The host should record the
+source ID, boundary, branch ID and changed settings with each experiment.
+Pass the fresh input, profile, tool policy and routing decision to
+`branch.Send`. Histories diverge independently after the fork.
+
+The branch shares the agent's filesystem. Restore an isolated workspace
+fixture before the next step when file state matters. Approval grants, jobs,
+scratchpad, notices awaiting delivery, billed usage, cached tool bodies and
+host configuration are not cloned. Large result references in copied
+messages therefore cannot fetch the original chat's cached bodies. Use a
+full trial when reproduction depends on those resources.
 
 ## Stalled streams and the idle timeout
 

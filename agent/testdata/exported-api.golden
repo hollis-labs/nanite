@@ -79,11 +79,32 @@ type CompactionStarted = github.com/hollis-labs/nanite/internal/events.Compactio
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
   field Before int
   field RequestBefore int
+type ContextManifest = github.com/hollis-labs/nanite/internal/events.ContextManifest struct
+  field RequestedSampling *github.com/hollis-labs/nanite/internal/provider/sampling.Settings
+  field HintsAdded int
+  field HintsSuppressed int
+  field Schema string
+  field DecisionID string
+  field ProfileDigest string
+  field BasePromptDigest string
+  field Provider string
+  field Model string
+  field SkillsLoaded []string
+  field SkillsFetched []string
+  field Tools []string
+  field ReflexesArmed []string
+  field ReflexesFired []string
+  field SignalNames []string
+  field Requests []github.com/hollis-labs/nanite/internal/events.RequestEstimate
+type ContextRecorded = github.com/hollis-labs/nanite/internal/events.ContextRecorded struct
+  field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
+  field Manifest github.com/hollis-labs/nanite/internal/events.ContextManifest
 type Conversation struct
   (*Conversation) AcceptSuggestion(ctx context.Context, suggestion SteerVerdict, view string) error
   (*Conversation) CheckIntegrity(ctx context.Context) (IntegrityReport, error)
   (*Conversation) Discard(ctx context.Context) error
   (*Conversation) Dispatch(ctx context.Context, starts []DispatchStart, policies ...*ToolPolicy) (*Run, error)
+  (*Conversation) Fork(ctx context.Context, throughTurnID string) (*Conversation, error)
   (*Conversation) History(ctx context.Context) ([]Message, error)
   (*Conversation) HistoryMessages(ctx context.Context, from int, to int) (string, error)
   (*Conversation) HostState(ctx context.Context, key string) (string, error)
@@ -143,6 +164,7 @@ var ErrToolPolicyUnreadable error
 func ErrandSource(module string) (string, error)
 type Event = github.com/hollis-labs/nanite/internal/events.Event interface
 type EventMeta = github.com/hollis-labs/nanite/internal/events.EventMeta struct
+  field DecisionID string
   field RunID string
   field Seq uint64
 type EventSink = github.com/hollis-labs/nanite/internal/events.Sink interface
@@ -182,6 +204,7 @@ type Info struct
   field Dir string
   field Definition github.com/hollis-labs/libs/agent/agentdir.Snapshot
 type Input = github.com/hollis-labs/nanite/internal/engine.Input struct
+  field DecisionID string
   field Tools *github.com/hollis-labs/nanite/internal/toolpolicy.Policy
   field AgentDir string
   field Headers map[string]string
@@ -263,6 +286,7 @@ type NoticePosted = github.com/hollis-labs/nanite/internal/events.NoticePosted s
 const NoticeTurnText untyped string
 func Open(ctx context.Context, opts Options) (*Agent, error)
 type Options struct
+  field DecisionID string
   field Tether *TetherConfig
   field DailyTokenBudget int
   field MaxOutputTokens int
@@ -270,10 +294,12 @@ type Options struct
   field Dir string
   field DataDir string
   field WorkDir string
+  field NestedInstructions bool
   field AddDirs []string
   field HideDir bool
   field GlobalSkillsDir string
   field Model string
+  field Sampling *Sampling
   field PermissionMode string
   field MCPServers map[string]MCPServer
   field StrictMCP bool
@@ -312,6 +338,8 @@ type Options struct
   field MCPListTimeout time.Duration
   field MCPMaxResponseBytes int
   field HookTimeout time.Duration
+  field PostToolHintCap int
+  field PostToolHintCooldown time.Duration
   field MaxOutputTokensFallback int
   field RateLimitTPM int
   field SubtaskLimitMax int
@@ -385,6 +413,15 @@ type Question = github.com/hollis-labs/nanite/internal/events.Question struct
   field Prompt string
   field Schema encoding/json.RawMessage
   field Subtask *github.com/hollis-labs/nanite/internal/permission.SubtaskOrigin
+type RequestContext = github.com/hollis-labs/nanite/internal/events.RequestContext struct
+  field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
+  field Request github.com/hollis-labs/nanite/internal/events.RequestEstimate
+type RequestEstimate = github.com/hollis-labs/nanite/internal/events.RequestEstimate struct
+  field ToolCount int
+  field Kind string
+  field Model string
+  field Attempt int
+  field SlotTokens map[string]int
 type Result = github.com/hollis-labs/nanite/internal/events.Result struct
   field Text string
   field StopReason string
@@ -405,6 +442,10 @@ type RunFinished = github.com/hollis-labs/nanite/internal/events.RunFinished str
   field Result github.com/hollis-labs/nanite/internal/events.Result
 type RunStarted = github.com/hollis-labs/nanite/internal/events.RunStarted struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
+type Sampling = github.com/hollis-labs/nanite/internal/provider/sampling.Settings struct
+  field Temperature *float64
+  field Seed *int64
+  field PreserveGLMThinking bool
 const ScopeConversation github.com/hollis-labs/nanite/internal/permission.PermissionScope
 const ScopeOnce github.com/hollis-labs/nanite/internal/permission.PermissionScope
 type Skill = github.com/hollis-labs/nanite/internal/skills.Skill struct
@@ -470,6 +511,8 @@ type SlotTurnInfo = github.com/hollis-labs/nanite/internal/slots.TurnInfo struct
   field TurnID string
   field UserText string
   field Role string
+  field Provider string
+  field Model string
 const SlotUniversal github.com/hollis-labs/nanite/internal/slots.Name
 type SlotUpdate = github.com/hollis-labs/nanite/internal/slots.Update struct
   field Slot github.com/hollis-labs/nanite/internal/slots.Name
@@ -610,6 +653,7 @@ type ToolSet struct
   (*ToolSet) RemoveGroup(group string)
   (*ToolSet) SetGroup(group string, specs ...Tool) error
 const TopicCompacted untyped string
+func TraceManifest(ctx context.Context) (ContextManifest, bool)
 type TraceRecord = github.com/hollis-labs/libs/agent/trace.Turn struct
   field Version int
   field At time.Time

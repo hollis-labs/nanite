@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	hooks "github.com/hollis-labs/libs/harness/core/interception/hooks"
 	"github.com/hollis-labs/libs/llm/core/llmtypes"
@@ -75,7 +76,7 @@ func (x *execution) hookInput(event hooks.Event) hooks.CommonInput {
 
 // fireHook runs event's hooks and records them in the turn's trace.
 func (x *execution) fireHook(ctx context.Context, event hooks.Event, subject string, input any) hookengine.Outcome {
-	out := x.engine.cfg.Hooks.Fire(ctx, event, subject, input)
+	out := x.engine.cfg.Hooks.FireForModel(ctx, event, subject, input, x.manifest.Provider, x.manifest.Model)
 	x.hooks.add(out.Ran)
 	for _, m := range out.SystemMessages {
 		x.engine.cfg.Logger.InfoContext(ctx, "nanite: hook message", "event", string(event), "message", x.engine.scrub.Text(m))
@@ -286,6 +287,9 @@ func (x *execution) postToolUse(ctx context.Context, call llmtypes.ToolUseBlock,
 	out := x.fireHook(ctx, hooks.EventPostToolUse, name, hooks.PostToolUseInput{CommonInput: x.hookInput(hooks.EventPostToolUse),
 		ToolName: name, ToolInput: hookengine.ClaudeInput(call.Name, input), ToolResult: result, ToolUseID: call.ID})
 	notes := out.AdditionalContext
+	if notes != "" && !x.allowPostToolHint() {
+		notes = ""
+	}
 	if out.Decision == hooks.DecisionDeny && out.Reason != "" {
 		notes = strings.TrimPrefix(notes+"\n"+out.Reason, "\n")
 	}
@@ -318,4 +322,20 @@ func (x *execution) postCompact(ctx context.Context, summarized bool) {
 		return
 	}
 	x.messages[0].Content += "\n\n" + x.engine.scrub.Text(note)
+}
+
+// Several read-only tool calls may finish concurrently. Limit their extra
+// context as a group, leaving the hook's actual decision and reason intact.
+func (x *execution) allowPostToolHint() bool {
+	x.hintMu.Lock()
+	defer x.hintMu.Unlock()
+	cfg := &x.engine.cfg
+	if (cfg.PostToolHintCap > 0 && x.manifest.HintsAdded >= cfg.PostToolHintCap) ||
+		(!x.lastHint.IsZero() && time.Since(x.lastHint) < cfg.PostToolHintCooldown) {
+		x.manifest.HintsSuppressed++
+		return false
+	}
+	x.lastHint = time.Now()
+	x.manifest.HintsAdded++
+	return true
 }

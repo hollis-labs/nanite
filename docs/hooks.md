@@ -117,6 +117,23 @@ equivalent tool: `bash` is `Bash` with `{"command": ...}`, `read_file` is `Read`
 names, which is also what a matcher matches. A hook's `updatedInput` is in the same vocabulary
 and is mapped back. If an `updatedInput` has both `file_path` and `path`, `file_path` wins.
 
+### Model-aware hooks and bounded hints
+
+Turn hooks receive `NANITE_HOOK_PROVIDER` and `NANITE_HOOK_MODEL` in their
+environment. The JSON on stdin retains its original shape. Session end
+has no active model. Slot sources and selectors receive the selected
+provider and model through `agent.SlotTurnInfo`.
+
+A PostToolUse hook can add a short hint via `additionalContext`. To bound
+delivery, set `post_tool_hint_cap: 2` and `post_tool_hint_cooldown: 30s`
+under the home agent's [runtime extension](agent-directory.md#timeouts-and-caps).
+These example settings permit two batches per turn at least 30 seconds
+apart. A batch joins the hints for one tool result. Parallel completions
+share the same allowance. Both limits reset on the next turn and are
+independently optional. Hooks still execute, and a denial reason still
+reaches the model. The [manifest](architecture.md#context-manifest)
+counts delivered and suppressed batches without recording hint text.
+
 ### Output
 
 A hook answers on exit 0 with JSON on stdout (or nothing). Nanite reads both the contract's flat

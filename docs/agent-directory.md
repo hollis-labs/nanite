@@ -8,6 +8,7 @@ my-agent/
   identity.yaml           optional mesh identity and Warden auth
   permissions.yaml        optional tool rules and default mode
   skills/<name>/SKILL.md  optional skill metadata and instructions
+  prompts/<name>.md       optional base prompts
   variants/<name>.md      optional subtask variants
   tools/<name>/tool.yaml  optional tool packages (agent-built tools)
   context/*.md            optional Markdown context entries
@@ -153,6 +154,8 @@ extensions:
 | `mcp_list_timeout` | `MCPListTimeout` | `30s` | Listing one MCP server's tools, starting a stdio server included. |
 | `mcp_max_response_bytes` | `MCPMaxResponseBytes` | 1048576 | One MCP response; a longer tool result is truncated. |
 | `hook_timeout` | `HookTimeout` | `60s` | A hook whose entry gives no `timeout`. |
+| `post_tool_hint_cap` | `PostToolHintCap` | unset | Maximum PostToolUse hint batches per turn. |
+| `post_tool_hint_cooldown` | `PostToolHintCooldown` | unset | Minimum delay between PostToolUse hint batches in one turn, such as `30s`. |
 | `ask_wait` | `SubtaskAskWait` | `30m` | How long a subtask's relayed approval or question waits, in total, for a root turn to be asked on. |
 | `max_output_tokens_fallback` | `MaxOutputTokensFallback` | 32768 | The Anthropic adapter's `max_tokens` when `max_output_tokens` is unset. A Claude model known to allow less gets its own limit (Claude 3: 4,096; Claude 3.5: 8,192; Claude Opus 4 and 4.1: 32,000). A non-streaming call (`Complete`) stays at 16,384 at most, which the SDK requires. |
 | `rate_limit_tpm` | `RateLimitTPM` | 50000 | The Anthropic adapter's input tokens per minute until a response reports the real limit. |
@@ -163,6 +166,110 @@ Other limits use whole numbers. Nanite 0.21 and earlier used a 90-second idle ti
 default and 600-second maximum Bash timeout, a 60-second MCP call timeout and
 a 16,384-token output fallback, none of them configurable except
 `idle_timeout` and `subtask_limit`.
+
+### Base prompts and sampling
+
+In an agent directory, including `nanite -C` and a workspace home, put
+optional rules and sampling hints in the existing `agent.md` runtime
+extension. Both keys can also live in a [turn profile](turn-profiles.md).
+
+```yaml
+extensions:
+  dev.hollis-labs.nanite/runtime:
+    version: "1"
+    area: harness_profile
+    data:
+      base_prompts:
+        - variant: planner
+          file: prompts/plan.md
+        - model: "glm-*"
+          file: prompts/grounded.md
+        - model: fast
+          file: prompts/small.md
+        - file: prompts/default.md
+      sampling:
+        temperature: 0
+        seed: 31
+        preserve_glm_thinking: true
+```
+
+The first matching rule supplies the Universal slot for that turn. `model`
+matches the selected name, including a router alias such as `fast`, with
+Go `path.Match` globs. A star does not cross a slash. `variant` matches
+a subtask variant by name. When both are present, both must match. Put
+child-specific rules first. Omit both for a catch-all, or leave out the
+catch-all to keep the built-in base on unmatched turns. Every file must
+be a regular Markdown file directly in `prompts/`, at most 1 MiB.
+An empty file omits the base. Every listed file is checked at load time.
+
+Nanite chooses after resolving the model on every turn, including children.
+A model change hidden behind a provider alias cannot be detected by Nanite.
+An explicit host replacement (`Options.BasePrompt`, CLI flag or settings)
+wins over all rules. The other instruction slots are unchanged.
+
+Set `sampling` only for an experiment that needs it. An omitted key leaves
+the provider default intact, and zero is an explicit value. The host can
+replace the whole object with `agent.Options.Sampling`. Each manifest's
+`requested_sampling` records the requested values before adapter filtering.
+
+* [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+  forwards temperature (0–2) and seed for non-reasoning requests and requests
+  with explicit reasoning effort `none`. GLM omits seed. Compatible providers
+  can reject or ignore unsupported controls. Seeds do not guarantee identical runs.
+* Responses forwards temperature only on non-reasoning models and omits seed.
+* [Anthropic](https://platform.claude.com/docs/en/about-claude/models/extended-thinking-models)
+  sends temperature at most 1 only on recognized Claude 3 and Claude 4 through
+  4.6 models without thinking. It omits seed.
+* `preserve_glm_thinking` opts into
+  [preserved thinking](https://docs.z.ai/guides/capabilities/thinking-mode)
+  on Chat Completions for GLM-4.7, 4.7-Flash, 5, 5.1, 5.2, 5.3 and
+  5.3-Flash. It sets `thinking.clear_thinking` to false. GLM-5.4 already
+  defaults to preservation. Keep this hint off for incompatible gateways.
+
+### Tool presentation and context settings
+
+Use the same runtime extension in an agent directory or a [turn profile](turn-profiles.md).
+For a paired experiment, change one field at a time.
+
+```yaml
+extensions:
+  dev.hollis-labs.nanite/runtime:
+    version: "1"
+    area: harness_profile
+    data:
+      context_settings:
+        tool_overrides:
+          search_files:
+            name: search_project
+            description: Search the project for existing examples before asking for a file path.
+        slot_budgets:
+          skills: 2000
+          user_context: 4000
+        tool_result_bytes: 8192
+        history_turns: 6
+```
+
+- Key each override by the canonical tool name. Set a description, a model-facing
+  name, or both. Names must be unique, contain 1–64 ASCII letters, digits,
+  underscores or hyphens and avoid reserved names and registered tools.
+  `tool_describe` is generated and cannot be overridden. An unavailable tool stays
+  unavailable. Its override cannot grant access. The model sees aliases in its
+  schemas, deferred listings and replayed tool calls. Policy, approval prompts,
+  hooks, handlers and transcript records use canonical names. Nanite leaves
+  prose unchanged, so update any instructions referring to renamed tools.
+- `slot_budgets` sets positive token budgets for host-writable slots.
+  Explicit `agent.Options.SlotBudgets` values win. The base prompt determines
+  the universal budget. `Agent.SlotBudget` reports the opening configuration.
+- `tool_result_bytes` controls when a successful result becomes a preview
+  and how much content fits in a cached page. Zero uses 24 KiB. The maximum
+  is 1 MiB. Recovery notices, page headers and hook context are additional.
+  Error results and structured subtask returns keep their separate handling.
+- `history_turns` limits ordinary chat requests to the latest complete turn
+  groups, counting the current turn and keeping any leading summary and
+  active in-turn context. Zero includes all available turns. The window
+  leaves the transcript intact. Compaction can still summarize earlier
+  history when needed. Configure its threshold, prompt, retention and input
+  budget in the [host profile](#host-profile).
 
 ### Provider credentials and gateway
 

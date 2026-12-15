@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 	"github.com/hollis-labs/nanite/internal/provider/toolchoice"
 	"strings"
 
@@ -244,7 +245,22 @@ func textOf(m llmtypes.ChatMessage) string {
 
 func buildChatParamsForContext(ctx context.Context, req llmtypes.ChatRequest) (sdk.ChatCompletionNewParams, error) {
 	params, err := buildChatParams(req)
-	if err == nil && toolchoice.IsNone(ctx) {
+	if err != nil {
+		return params, err
+	}
+	hints := sampling.From(ctx)
+	if !modelSupportsReasoning(req.Model) || params.ReasoningEffort == shared.ReasoningEffortNone {
+		if hints.Temperature != nil {
+			params.Temperature = sdk.Float(*hints.Temperature)
+		}
+		if hints.Seed != nil && !strings.HasPrefix(modelLeaf(req.Model), "glm-") {
+			params.Seed = sdk.Int(*hints.Seed)
+		}
+	}
+	if hints.PreserveGLMThinking && supportsPreservedThinking(req.Model) {
+		params.SetExtraFields(map[string]any{"thinking": map[string]bool{"clear_thinking": false}})
+	}
+	if toolchoice.IsNone(ctx) {
 		params.ToolChoice.OfAuto = sdk.String("none")
 	}
 	return params, err

@@ -13,7 +13,7 @@ run, err := conversation.Send(ctx, agent.Input{
 ```
 
 `AgentDir` is a composed profile, not a sparse overlay. It requires `agent.md`
-and may contain `context/`, `skills/`, `variants/`, `tools/` and `steering.json`.
+and may contain `prompts/`, `context/`, `skills/`, `variants/`, `tools/` and `steering.json`.
 `README.md` and `evals/` are ignored. Files must be regular, without symlinks,
 at most 1 MiB each and 4 MiB total. The same agentdir and authored validators
 used for agent directories validate profiles. Validation results are cached
@@ -37,6 +37,11 @@ packages cannot request environment passthrough (`env`) or Warden tokens
 (`needs`); validation refuses either. Skill bodies come from the validated
 snapshot. Skill directory paths still point to the stable profile directory,
 so auxiliary files referenced by a skill must remain immutable there.
+
+Set [tool presentation and context settings](agent-directory.md#tool-presentation-and-context-settings)
+in the profile's `agent.md` to vary tool names and descriptions, slot budgets,
+preview sizes or the visible history window. A profile supplies its own settings
+in full. Host tool policy and explicit host slot budgets still apply.
 
 ## Steering
 

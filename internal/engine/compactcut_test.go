@@ -146,7 +146,7 @@ func compactionExecution(t *testing.T, p *recordingSummaries, cfg func(*Config),
 	if err != nil {
 		t.Fatal(err)
 	}
-	assembled, err := e.assemble(t.Context(), Input{}, slots.TurnInfo{ConversationID: id, Role: "chat"}, def, e.cfg.Slots.Snapshot(), nil, "", "", "", nil, nil)
+	assembled, err := e.assemble(t.Context(), Input{}, slots.TurnInfo{ConversationID: id, Role: "chat"}, def, e.base, e.cfg.Slots.Snapshot(), nil, "", "", "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

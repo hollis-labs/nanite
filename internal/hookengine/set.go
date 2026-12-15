@@ -137,6 +137,12 @@ var subjectEvents = map[hooks.Event]bool{
 // counts as a deny. The first deny ends the run: later hooks are not run. On
 // PreToolUse a hook's updatedInput is what the next hook sees.
 func (s *Set) Fire(ctx context.Context, event hooks.Event, subject string, input any) Outcome {
+	return s.FireForModel(ctx, event, subject, input, "", "")
+}
+
+// FireForModel passes the selected route in the command environment,
+// preserving the exact Claude-compatible JSON consumed by policy hooks.
+func (s *Set) FireForModel(ctx context.Context, event hooks.Event, subject string, input any, provider, model string) Outcome {
 	var out Outcome
 	if s == nil {
 		return out
@@ -145,7 +151,7 @@ func (s *Set) Fire(ctx context.Context, event hooks.Event, subject string, input
 		if h.Event != event || (subjectEvents[event] && !hooks.MatchesTool(h.Matcher, subject)) {
 			continue
 		}
-		res, err := s.run(ctx, h, input)
+		res, err := s.run(ctx, h, input, provider, model)
 		out.Ran = append(out.Ran, string(event)+"/"+h.Name)
 		out.Results = append(out.Results, Result{Hook: h, Output: res, Err: err})
 		if err != nil {
@@ -194,13 +200,14 @@ func (o *Outcome) merge(h hooks.Hook, res hooks.Output) {
 // run runs one hook with cmdhook.Runner, then reads its stdout with the
 // normaliser, which also takes Claude's native answers (cmdhook decodes the
 // flat contract shape only). Exit codes, timeouts and exit 2 are cmdhook's.
-func (s *Set) run(ctx context.Context, h hooks.Hook, input any) (hooks.Output, error) {
+func (s *Set) run(ctx context.Context, h hooks.Hook, input any, provider, model string) (hooks.Output, error) {
 	var cmd *exec.Cmd
 	runner := cmdhook.Runner{Start: func(ctx context.Context, name string, args ...string) *exec.Cmd {
 		cmd = exec.CommandContext(ctx, name, args...) // #nosec G204 -- a hook the person configured, run as they asked.
+		cmd.Env = append(os.Environ(), "NANITE_HOOK_MODEL="+model, "NANITE_HOOK_PROVIDER="+provider)
 		if s.cwd != "" {
 			cmd.Dir = s.cwd
-			cmd.Env = append(os.Environ(), "NANITE_PROJECT_DIR="+s.cwd, "CLAUDE_PROJECT_DIR="+s.cwd)
+			cmd.Env = append(cmd.Env, "NANITE_PROJECT_DIR="+s.cwd, "CLAUDE_PROJECT_DIR="+s.cwd)
 		}
 		return cmd
 	}}

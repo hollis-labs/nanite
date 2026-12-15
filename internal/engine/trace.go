@@ -101,20 +101,42 @@ func (e *Engine) writeTrace(ctx context.Context, rec trace.Turn, x *execution, r
 	attrs := rec.Attributes()
 	p := policyFrom(ctx)
 	attrs = append(attrs, trace.Attribute{Key: "nanite.tool_policy.id", Value: e.scrub.Text(p.ID)}, trace.Attribute{Key: "nanite.tool_policy.revision", Value: e.scrub.Text(p.Revision)})
+	var manifest *events.ContextManifest
+	if x != nil && x.manifest.Schema != "" {
+		manifest = &x.manifest
+		attrs = append(attrs, trace.Attribute{Key: "nanite.base_prompt.digest", Value: manifest.BasePromptDigest})
+		if manifest.DecisionID != "" {
+			attrs = append(attrs, trace.Attribute{Key: "nanite.decision_id", Value: manifest.DecisionID})
+		}
+	}
 	events.SetTurnAttributes(ctx, attrs)
 	if e.cfg.TraceDir != "" {
-		if werr := e.appendTrace(rec); werr != nil {
+		if werr := e.appendTrace(rec, manifest); werr != nil {
 			e.cfg.Logger.WarnContext(ctx, "nanite: write trace record", "error", e.scrub.Text(werr.Error()))
 		}
 	}
 	if sink := e.cfg.TraceSink; sink != nil {
+		if manifest != nil {
+			// The sink may retain its context. Freeze a detached copy so a consumer
+			// cannot mutate the manifest delivered on the run's event channel.
+			if raw, marshalErr := json.Marshal(manifest); marshalErr == nil {
+				ctx = context.WithValue(ctx, traceManifestKey{}, raw)
+			}
+		}
 		_ = e.panics.Call("trace sink", func() error { sink(context.WithoutCancel(ctx), rec); return nil }, panics.With("conversation", rec.ConversationID))
 	}
 }
 
 // appendTrace appends rec to the day's JSONL file under TraceDir.
-func (e *Engine) appendTrace(rec trace.Turn) error {
-	line, err := json.Marshal(rec)
+func (e *Engine) appendTrace(rec trace.Turn, manifest *events.ContextManifest) error {
+	// Keep the shared trace.Turn contract intact. Its lists are initialized
+	// by newTraceRecord. Use the underlying fields so Turn.MarshalJSON does
+	// not discard Nanite's extension when embedded.
+	type record trace.Turn
+	line, err := json.Marshal(struct {
+		record
+		Manifest *events.ContextManifest `json:"context_manifest,omitempty"`
+	}{record(rec), manifest})
 	if err != nil {
 		return err
 	}
@@ -141,4 +163,16 @@ func (x *execution) traceCancelled(calls []llmtypes.ToolUseBlock) {
 	for _, call := range calls {
 		x.toolCalls = append(x.toolCalls, trace.ToolCall{ToolCallID: call.ID, Tool: x.engine.scrub.Text(call.Name), Permission: trace.PermissionNone, ErrorKind: trace.ErrorCancelled})
 	}
+}
+
+type traceManifestKey struct{}
+
+// TraceManifest decodes the manifest attached to a TraceSink callback.
+func TraceManifest(ctx context.Context) (events.ContextManifest, bool) {
+	raw, ok := ctx.Value(traceManifestKey{}).([]byte)
+	var m events.ContextManifest
+	if !ok || json.Unmarshal(raw, &m) != nil {
+		return m, false
+	}
+	return m, true
 }

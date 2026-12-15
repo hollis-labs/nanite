@@ -113,3 +113,15 @@ type BudgetWarning = events.BudgetWarning
 
 // ToolDenied reports a policy rejection before permission checks or execution.
 type ToolDenied = events.ToolDenied
+
+// ContextManifest attributes a turn to its inputs without storing their text.
+type ContextManifest = events.ContextManifest
+
+// RequestEstimate contains estimated input tokens by slot for one request.
+type RequestEstimate = events.RequestEstimate
+
+// RequestContext precedes each model attempt, including retries.
+type RequestContext = events.RequestContext
+
+// ContextRecorded reports the final manifest of a turn with assembled context.
+type ContextRecorded = events.ContextRecorded

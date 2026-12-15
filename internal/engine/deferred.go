@@ -20,7 +20,7 @@ func (x *execution) deferTools() error {
 	var visible []llmtypes.ToolDefinition
 	var listing []string
 	for _, spec := range x.specs {
-		if !x.catalog[spec.Name].Deferred {
+		if !x.catalog[x.canonicalName(spec.Name)].Deferred {
 			visible = append(visible, spec)
 			continue
 		}
@@ -49,7 +49,7 @@ func (x *execution) deferTools() error {
 				return tools.Result{}, err
 			}
 			spec, ok := x.deferredSpecs[args.Name]
-			if !ok || !x.toolPolicy.Allows(args.Name) {
+			if !ok || !x.toolPolicy.Allows(x.canonicalName(args.Name)) {
 				return tools.Result{Text: "Deferred tool unavailable: " + args.Name, IsError: true}, nil
 			}
 			raw, err := json.Marshal(spec)

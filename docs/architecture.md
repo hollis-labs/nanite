@@ -59,7 +59,7 @@ name.
 ## The base prompt
 
 The Universal slot comes first in every request and holds the engine's base
-prompt (`internal/engine/baseprompt.go`). It is the same text, byte for
+prompt (`internal/engine/baseprompt.go`). By default it is the same text, byte for
 byte, for every agent, role, host and turn, so it opens the cacheable
 prefix. It frames what holds for any agent: a tool result is the record of
 what happened, an action is reported only from its result, the agent keeps
@@ -71,8 +71,10 @@ never reported without a successful result. Its slot budget is Nanite's own
 (`universalBudget`, 1,000 tokens) because the library default of 550 is
 smaller than the prompt.
 
-A host can replace it: `agent.Options.BasePrompt` (nil keeps the built-in
-text, `""` means none), or on the command line `--system-prompt` /
+When `agent.Options.BasePrompt` is nil, [authored rules](agent-directory.md#base-prompts-and-sampling)
+can select a prompt by model and variant. The built-in text is the fallback.
+A host can override both with `agent.Options.BasePrompt` (an empty string
+omits the base), or on the command line `--system-prompt` /
 `--system-prompt-file` and the settings keys `systemPrompt` /
 `systemPromptFile` (see [headless.md](headless.md#claude-codes-flags)). The
 replacement is fixed when the agent opens and used by every conversation,
@@ -82,7 +84,7 @@ trimmed. With no base prompt the Universal slot is left out and the System
 slot opens the prefix. Each turn's `SlotsAssembled` event carries the base
 prompt's source label, a 12-hex-digit SHA-256 digest and its size, and the
 runtime event log records it as an `agent.delta` with `phase: base_prompt`
-once per session, so an eval can attribute results to it.
+on first use and whenever it changes.
 
 The other layers add to it:
 
@@ -137,6 +139,37 @@ turn span gets the summary as OpenTelemetry GenAI attributes. `hooks_run`
 lists the hooks the turn ran ([hooks](hooks.md)). The fields for the
 situation, classifier, selector reason and reflexes are filled by steering
 when it runs.
+
+### Context manifest
+
+Nanite adds `context_manifest` to the daily JSONL record once a model turn
+has assembled its context. The shared `trace.Turn` type is unchanged.
+In an `Options.TraceSink` callback, call `agent.TraceManifest(ctx)` to
+read the same data. Host dispatch and failures before assembly have no
+manifest. The native event stream emits `RequestContext` before each
+adapter call and `ContextRecorded` before the terminal event on a normal
+turn. A cancelled stream can end before delivery. Prefer the trace for
+failure analysis.
+
+The current Nanite schema is `context-manifest/1`. Its fields describe the
+inputs Nanite can observe.
+
+| Fields | Meaning |
+|---|---|
+| `decision_id` | Optional non-secret identifier from `agent.Input.DecisionID`, falling back to `Options.DecisionID`. The CLI accepts `NANITE_DECISION_ID`. Subtasks inherit the active value. Native run events carry `EventMeta.DecisionID` and normalized runtime events include `decision_id`. Supply the default again after a restart. |
+| `profile_digest`, `base_prompt_digest` | Digest of the active agent snapshot or supplied turn profile, and the selected base prompt's 12-hex SHA-256 prefix. These do not identify the entire workspace or mutable host tools. |
+| `provider`, `model`, `requested_sampling` | Selection visible to the harness and requested generation hints. An upstream router can change the actual model. |
+| `skills_loaded`, `skills_fetched` | Catalog names at assembly and successful `skill_get` calls in model order. Availability does not imply a listing survived trimming. Retrieval does not establish that the model followed a skill. |
+| `tools` | Provider-visible schema names in exposure order, with promoted tools appended. The outer trace lists the canonical catalog. |
+| `reflexes_armed`, `reflexes_fired`, `signal_names` | Active reflexes before cooldown checks, fired reflexes and steering signal keys. Keep keys free of user data. Values are excluded. |
+| `hints_added`, `hints_suppressed` | Post-tool batches delivered and limited during this turn. |
+| `requests` | Ordered attempts, including retries. Each has `attempt`, `kind` (chat, closing, repair or summary), `model`, `tool_count` and `slot_tokens`. Take the first `tool_count` names in `tools` for that attempt. A closing request disables tool choice even when schemas are present. |
+
+Token counts are estimates before provider formatting. System blocks are
+counted by slot. Tool schemas are counted separately. In-turn context
+travels inside messages and is included only in `conversation`. Use the
+outer trace's usage fields for reported tokens. Internal retries inside a
+provider adapter are outside this boundary.
 
 ## Permission flow
 

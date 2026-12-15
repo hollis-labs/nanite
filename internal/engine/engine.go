@@ -14,6 +14,7 @@ import (
 
 	"github.com/hollis-labs/libs/llm/core/llmtypes"
 	"github.com/hollis-labs/nanite/internal/authored"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 	"github.com/hollis-labs/nanite/internal/recovery"
 	"github.com/hollis-labs/nanite/internal/warden"
 	"github.com/hollis-labs/nanite/toolregistry"
@@ -52,6 +53,10 @@ var ErrBusy = errors.New("nanite: conversation is busy")
 var ErrNoInterrupted = errors.New("conversation has no interrupted turn")
 
 type Config struct {
+	PostToolHintCap           int
+	PostToolHintCooldown      time.Duration
+	Sampling                  *sampling.Settings
+	DecisionID                string
 	DailyTokenBudget          int
 	MaxOutputTokens, MaxSteps int
 	AutoApprove               bool // Testing only; convert approval asks to allows, not denies.
@@ -83,14 +88,15 @@ type Config struct {
 	Gate          permission.Gate
 	// AskWait bounds how long a subtask's relayed ask waits, in total, for
 	// its root conversation to have a running turn; zero is DefaultAskWait.
-	AskWait        time.Duration
-	PDP            policy.PDP
-	Slots          *slots.Store
-	SlotSources    []slots.Source
-	SlotSelector   slots.Selector
-	Tools          *tools.Groups
-	Skills         *skills.Groups
-	WorkspaceRoots []string
+	AskWait            time.Duration
+	PDP                policy.PDP
+	Slots              *slots.Store
+	SlotSources        []slots.Source
+	SlotSelector       slots.Selector
+	Tools              *tools.Groups
+	Skills             *skills.Groups
+	WorkspaceRoots     []string
+	NestedInstructions bool
 	// Overrides are the host's settings over the authored files (model, permission mode, MCP
 	// servers, extra context and rules), applied to every turn's definition.
 	Overrides definition.Overrides
@@ -104,7 +110,7 @@ type Config struct {
 	TraceSink func(context.Context, trace.Turn)
 	// BasePrompt, when set, replaces the built-in base prompt (the
 	// Universal slot's entry) for every conversation, subtasks included;
-	// an empty string means no base prompt. Nil keeps DefaultBasePrompt.
+	// an empty string means no base prompt. Nil allows authored base_prompts, then DefaultBasePrompt.
 	BasePrompt *string
 	// BasePromptSource labels a replacement in BasePromptInfo (a file name,
 	// a variant); empty reports BasePromptReplaced.
@@ -276,6 +282,9 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Sampling, err = sampling.Snapshot(cfg.Sampling); err != nil {
+		return nil, err
+	}
 	if cfg.Steering != nil {
 		if err := cfg.Steering.validate(); err != nil {
 			return nil, err
@@ -344,6 +353,8 @@ func newGuard(logger *slog.Logger, scrub *redact.Redactor, host panics.Reporter)
 }
 
 type Input struct {
+	// DecisionID overrides the host routing ID for this turn and its subtasks. Use a non-secret opaque ID.
+	DecisionID string
 	// Tools is snapshotted at admission; descendants may only narrow it.
 	Tools *toolpolicy.Policy
 	// AgentDir is a composed profile directory for this turn and its descendants.
@@ -679,6 +690,9 @@ func (e *Engine) startRun(ctx context.Context, id string, input Input, resume bo
 	}
 
 	r, ctx := e.newRunLocked(warden.WithConversation(ctx, id), id, runID)
+	if input.DecisionID != "" {
+		r.decisionID = e.scrub.Text(input.DecisionID)
+	}
 	prev := maps.Clone(e.previous[id])
 	state := e.cfg.Slots.Snapshot()
 	hostTools, hostSkills := e.cfg.Tools.Snapshot(), e.cfg.Skills.Snapshot()
@@ -690,7 +704,7 @@ func (e *Engine) startRun(ctx context.Context, id string, input Input, resume bo
 		// stay busy.
 		r.cancel()
 		e.release(id, r, func() {
-			r.finish(events.Result{}, pe, events.RunFailed{EventMeta: events.EventMeta{RunID: r.id}, Err: pe})
+			r.finish(events.Result{}, pe, events.RunFailed{EventMeta: events.EventMeta{RunID: r.id, DecisionID: r.decisionID}, Err: pe})
 		})
 	}, panics.With("conversation", id), panics.With("run", runID))
 	return r, nil
@@ -700,7 +714,7 @@ func (e *Engine) startRun(ctx context.Context, id string, input Input, resume bo
 // The caller holds e.mu and has checked the conversation is free.
 func (e *Engine) newRunLocked(ctx context.Context, id, runID string) (*Run, context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
-	r := &Run{id: runID, events: make(chan events.Event, 65), done: make(chan struct{}), cancel: cancel}
+	r := &Run{id: runID, decisionID: e.scrub.Text(e.cfg.DecisionID), events: make(chan events.Event, 65), done: make(chan struct{}), cancel: cancel}
 	r.observe = func(eventCtx context.Context, event events.Event) {
 		// The host's event sink is telemetry: a panic in it is recorded and
 		// the turn goes on.
@@ -791,7 +805,7 @@ func (e *Engine) resolve(def definition.Definition, use string, sel authored.Sel
 	return p, sel, err
 }
 
-func (e *Engine) assemble(ctx context.Context, input Input, info slots.TurnInfo, def definition.Definition, state slots.Snapshot, prev map[string]string, skillListing, rolePrompt, mode string, warnings []string, pending []store.Notice) (slots.Assembled, error) {
+func (e *Engine) assemble(ctx context.Context, input Input, info slots.TurnInfo, def definition.Definition, base baseState, state slots.Snapshot, prev map[string]string, skillListing, rolePrompt, mode string, warnings []string, pending []store.Notice) (slots.Assembled, error) {
 	permissions := "Permission mode: " + mode + ". File tools are confined to the workspace roots."
 	if len(e.cfg.WorkspaceRoots) > 0 {
 		permissions += " Workspace roots: " + strings.Join(e.cfg.WorkspaceRoots, ", ") + "."
@@ -808,10 +822,10 @@ func (e *Engine) assemble(ctx context.Context, input Input, info slots.TurnInfo,
 		{Slot: slots.Skills, Entry: slots.Entry{Owner: "engine", Key: "available-skills", Content: skillListing}},
 	}
 
-	if e.base.text != "" {
+	if base.text != "" {
 		// Empty means no base prompt: the Universal slot is left out and the
 		// System slot opens the prefix.
-		updates = append(updates, slots.Update{Slot: slots.Universal, Entry: slots.Entry{Owner: "engine", Key: "rules", Content: e.base.text}})
+		updates = append(updates, slots.Update{Slot: slots.Universal, Entry: slots.Entry{Owner: "engine", Key: "rules", Content: base.text}})
 	}
 	if rolePrompt != "" {
 		updates = append(updates, slots.Update{Slot: slots.Mode, Entry: slots.Entry{Owner: "engine", Key: "subtask-variant", Content: rolePrompt, Priority: 100}})
@@ -862,7 +876,8 @@ func (e *Engine) assemble(ctx context.Context, input Input, info slots.TurnInfo,
 	if err != nil {
 		return slots.Assembled{}, err
 	}
-	budgets := e.SlotBudgets()
+	budgets := e.slotBudgets(def)
+	budgets[slots.Universal] = base.budget
 	var plan slots.Plan
 	err = e.panics.Call("slot selector", func() (err error) {
 		plan, err = e.cfg.SlotSelector.Select(ctx, info, snap, budgets)
@@ -886,17 +901,22 @@ func (e *Engine) Maintain(ctx context.Context, fn func(context.Context) error) e
 	return fn(ctx)
 }
 
-// BasePrompt reports which base prompt the engine runs with.
+// BasePrompt reports the host fallback. SlotsAssembled reports the actual turn.
 func (e *Engine) BasePrompt() BasePromptInfo { return e.base.info }
 
-// SlotBudgets returns the token budget of each slot: the library defaults,
-// the base prompt's own Universal budget (sized to a larger replacement),
-// then the host's overrides. Zero means the slot has no fixed budget.
+// SlotBudgets reports the defaults plus the agent's opening settings and
+// host overrides. Each turn uses its own definition and base prompt.
+// Zero means the slot has no fixed budget.
 func (e *Engine) SlotBudgets() map[slots.Name]int {
+	return e.slotBudgets(e.profileBase)
+}
+
+func (e *Engine) slotBudgets(def definition.Definition) map[slots.Name]int {
 	budgets := make(map[slots.Name]int)
 	for name, size := range ctxpkg.DefaultBudgets() {
 		budgets[slots.Name(name)] = size
 	}
+	maps.Copy(budgets, def.ContextSettings.SlotBudgets)
 	budgets[slots.Universal] = e.base.budget
 	for name, size := range e.cfg.SlotBudgets {
 		if name != slots.Universal && size > 0 {

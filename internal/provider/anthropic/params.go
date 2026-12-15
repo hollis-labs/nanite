@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 	"github.com/hollis-labs/nanite/internal/provider/toolchoice"
 	"maps"
 	"slices"
@@ -473,9 +474,30 @@ func cacheControl(ttl string) sdk.CacheControlEphemeralParam {
 
 func (c *Client) buildRequestParams(ctx context.Context, in llmtypes.ChatRequest, model string, thinking bool, reasoning llmcontracts.ReasoningConfig) sdk.MessageNewParams {
 	params := c.buildMessageParams(in, model, thinking, reasoning)
+	if t := sampling.From(ctx).Temperature; t != nil && *t <= 1 && !thinking && supportsTemperature(model) {
+		params.Temperature = sdk.Float(*t)
+	}
 	if toolchoice.IsNone(ctx) {
 		none := sdk.NewToolChoiceNoneParam()
 		params.ToolChoice = sdk.ToolChoiceUnionParam{OfNone: &none}
 	}
 	return params
+}
+
+// Claude 4.7 and later reject sampling controls even without thinking.
+// Prefer omission on unrecognized aliases.
+func supportsTemperature(model string) bool {
+	if strings.HasPrefix(model, "claude-3-") {
+		return true
+	}
+	for _, family := range []string{"claude-sonnet-4", "claude-opus-4", "claude-haiku-4"} {
+		if model == family {
+			return true
+		}
+		if tail, ok := strings.CutPrefix(model, family+"-"); ok {
+			minor, _, _ := strings.Cut(tail, "-")
+			return allDigits(minor) && (len(minor) == 8 || (len(minor) == 1 && minor <= "6"))
+		}
+	}
+	return false
 }

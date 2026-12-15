@@ -18,7 +18,7 @@ import (
 	libpolicy "github.com/hollis-labs/libs/security/policy"
 	"github.com/hollis-labs/nanite/internal/control"
 	nanitestore "github.com/hollis-labs/nanite/internal/store"
-	"github.com/hollis-labs/nanite/internal/workspace"
+	"github.com/hollis-labs/nanite/workspace"
 	"github.com/hollis-labs/substrate/boot"
 	"github.com/hollis-labs/substrate/module"
 	"github.com/hollis-labs/substrate/modules/policy"

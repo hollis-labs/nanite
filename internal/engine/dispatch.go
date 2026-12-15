@@ -157,7 +157,7 @@ func (e *Engine) Dispatch(ctx context.Context, id string, starts []subagent.Requ
 	}, func(pe *panics.Error) {
 		r.cancel()
 		e.release(id, r, func() {
-			r.finish(events.Result{}, pe, events.RunFailed{EventMeta: events.EventMeta{RunID: r.id}, Err: pe})
+			r.finish(events.Result{}, pe, events.RunFailed{EventMeta: events.EventMeta{RunID: r.id, DecisionID: r.decisionID}, Err: pe})
 		})
 	}, panics.With("conversation", id), panics.With("run", r.id))
 	return r, nil

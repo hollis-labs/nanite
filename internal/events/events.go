@@ -18,15 +18,20 @@ type Sink = runtimeevents.Sink
 type Answer struct{ Value json.RawMessage }
 
 // Event is an event emitted by a run.
-type Event interface{ event() }
+type Event interface {
+	event()
+	metadata() EventMeta
+}
 
 // EventMeta identifies and orders events within a run.
 type EventMeta struct {
-	RunID string
-	Seq   uint64
+	DecisionID string `json:",omitempty"`
+	RunID      string
+	Seq        uint64
 }
 
-func (EventMeta) event() {}
+func (EventMeta) event()                {}
+func (m EventMeta) metadata() EventMeta { return m }
 
 // Result is the final output of a turn.
 type Result struct {

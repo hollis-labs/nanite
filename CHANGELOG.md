@@ -2,13 +2,22 @@
 
 ## Unreleased
 
+- **Workspace boot and evaluation controls.** The public `workspace` package
+  exposes CLI discovery and defaults. Workspace runs discover fallback
+  skill folders. Agent profiles can select base prompts by model and child
+  variant, request sampling hints, and tune tool presentation and context.
+  See [workspace boot](docs/workspace.md) and [profile controls](docs/agent-directory.md#base-prompts-and-sampling).
+- **Turn attribution.** [Context manifests](docs/architecture.md#context-manifest)
+  record prompt and profile digests, requests, tool exposure and skill
+  retrieval. Hosts can supply decision IDs, limit post-tool hints, opt into
+  nested instructions and fork a conversation after a completed turn.
 - **The base prompt can be replaced, not just added to.** `agent.Options.BasePrompt` (a
   `*string`: nil keeps the built-in prompt, `""` sends none) replaces the Universal slot's text
   for every conversation, subtasks included, with an optional `BasePromptSource` label;
   `agent.DefaultBasePrompt` is the built-in text. The CLI takes `--system-prompt <text>` and
   `--system-prompt-file <path>` with Claude Code's replace semantics, and settings files
   (`~/.nanite/settings.json`, `.nanite/settings.json`, `--settings`) take `systemPrompt` or
-  `systemPromptFile`; the flag wins, then the nearest settings file, then the built-in prompt.
+  `systemPromptFile`; the flag wins, followed by the nearest settings file, matching agent rule and built-in prompt.
   A replacement over the built-in 1,000-token budget gets a Universal budget of its own size.
   `Agent.BasePrompt()`, the `SlotsAssembled` event (`BasePrompt`) and the runtime event log
   (`agent.delta`, `phase: base_prompt`) report its source, a 12-hex-digit SHA-256 digest and its

@@ -19,6 +19,7 @@ import (
 	"github.com/hollis-labs/libs/agent/steer"
 	"github.com/hollis-labs/nanite/internal/authored"
 	"github.com/hollis-labs/nanite/internal/definition"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 	"github.com/hollis-labs/nanite/internal/provider/station"
 	"github.com/hollis-labs/nanite/internal/subagent"
 )
@@ -150,7 +151,7 @@ func readProfile(dir string) (map[string]profileFile, string, error) {
 			return nil
 		}
 		switch top {
-		case "agent.md", "context", "skills", "variants", "tools", "steering.json":
+		case "agent.md", "prompts", "context", "skills", "variants", "tools", "steering.json":
 		default:
 			return fmt.Errorf("%s is not part of a turn profile", name)
 		}
@@ -232,6 +233,15 @@ func (e *Engine) loadProfile(dir string) (*turnProfile, error) {
 		return nil, fmt.Errorf("steering.json: %w", err)
 	}
 	def := e.profileBase
+	if def.Sampling, err = sampling.FromDefinition(snap.Definition); err != nil {
+		return nil, err
+	}
+	if def.ContextSettings, err = authored.LoadContextSettings(snap.Definition); err != nil {
+		return nil, err
+	}
+	if def.BasePrompts, err = authored.LoadBasePrompts(snap); err != nil {
+		return nil, err
+	}
 	def.Snapshot.Definition = snap.Definition
 	def.Snapshot.Directory = dir
 	def.Snapshot.Digest = digest

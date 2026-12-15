@@ -10,52 +10,13 @@ import (
 
 	"github.com/hollis-labs/nanite/agent"
 	"github.com/hollis-labs/nanite/internal/store"
-	"github.com/hollis-labs/nanite/internal/workspace"
+	"github.com/hollis-labs/nanite/workspace"
 )
 
 // Workspace mode: `nanite` run in a directory that is not an agent directory, without -C, works
-// the way claude and codex do (internal/workspace, docs/workspace.md). The global home
+// the way claude and codex do (workspace, docs/workspace.md). The global home
 // (NANITE_HOME, default ~/.nanite) is the agent directory; the current directory is the
 // workspace; each session keeps its state under home/projects/<workspace>/<session id>/.
-
-// homeAgent is the home's agent.md when it has none: Nanite's built-in base. The person's own
-// standing instructions go in home/AGENTS.md, layered after it.
-const homeAgent = `---
-schema_version: "2"
-definition_id: def:nanite
-revision: "1"
-name: nanite
-description: Nanite's default agent, for work in any directory.
-behavior:
-  purpose: Help the person with the work in the current directory, from questions and writing to changes to its files.
-requirements: {}
-harness_profile:
-  permissions:
-    profile: default
-continuity:
-  mode: durable
----
-You are Nanite, a coding and general-purpose agent running in the person's current directory
-(the workspace).
-
-Help with whatever the person asks: answering questions, explaining, writing, planning, and
-working on the files and code in the workspace. Read a file before describing it and run a
-command before reporting what it does. Follow the instructions in the AGENTS.md (or CLAUDE.md)
-files you are given; the more specific directory's instructions win.
-
-Be specific: name the file, the line, the command. Prefer small changes the person can review
-over sweeping ones.
-`
-
-// homeHost is the home's host.yaml when it has none.
-const homeHost = `kind: stable
-lifetime: on-demand
-seat_id: nanite
-runtime:
-  provider: anthropic
-permissions:
-  mode: default
-`
 
 // wsMode is a workspace-mode run.
 type wsMode struct {
@@ -76,7 +37,7 @@ func detectWorkspace(dirGiven bool, dir string, args []string, stderr io.Writer)
 	if err != nil {
 		return nil, fmt.Errorf("nanite home: %w", err)
 	}
-	wrote, err := workspace.EnsureHome(home, homeAgent, homeHost)
+	wrote, err := workspace.EnsureHome(home, workspace.DefaultAgent, workspace.DefaultHost)
 	if err != nil {
 		return nil, fmt.Errorf("nanite home %s: %w", home, err)
 	}

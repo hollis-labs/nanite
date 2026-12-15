@@ -6,6 +6,7 @@ import (
 
 	ctxpkg "github.com/hollis-labs/libs/agent/core/context"
 
+	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/events"
 )
 
@@ -67,10 +68,8 @@ const (
 // BasePromptInfo says which base prompt an agent runs with (events.BasePrompt).
 type BasePromptInfo = events.BasePrompt
 
-// baseState is the base prompt an engine runs with and the Universal slot
-// budget that fits it. It is fixed when the engine is made, so the
-// Universal block stays byte-stable across turns, roles and subtasks: every
-// conversation of the agent, child or root, uses the same one.
+// baseState holds the chosen prompt and its Universal slot budget. A
+// selection is local to one turn, including all of its model steps.
 type baseState struct {
 	text   string
 	budget int
@@ -96,4 +95,17 @@ func resolveBase(text *string, source string) baseState {
 	}
 	st.budget = max(st.budget, st.info.Tokens)
 	return st
+}
+
+// turnBase chooses the prompt without mutating shared engine state. Explicit
+// host replacements (including an empty prompt) win over authored rules.
+func (e *Engine) turnBase(def definition.Definition, variant string) baseState {
+	if e.cfg.BasePrompt == nil {
+		for _, rule := range def.BasePrompts {
+			if rule.Matches(def.Runtime.Model, variant) {
+				return resolveBase(&rule.Text, "file "+rule.File)
+			}
+		}
+	}
+	return e.base
 }

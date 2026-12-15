@@ -74,7 +74,7 @@ func TestClaudeModesRulesSettingsAndMCP(t *testing.T) {
 	for in, want := range map[string]string{
 		"mcp__exo":           "mcp__exo__* allow",
 		"mcp__exo__whoami":   "mcp__exo__whoami allow",
-		"Bash(git log:*)":    "bash|git log* allow",
+		"Bash(git log:*)":    "bash|git log:* allow",
 		"Read":               "read_file allow",
 		"Edit(src/**)":       "edit_file|src/** allow",
 		"custom_tool(x y z)": "custom_tool|x y z allow",

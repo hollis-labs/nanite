@@ -66,7 +66,7 @@ func Rule(entry, behavior string) (rules.Rule, error) {
 		tool += "__*"
 	}
 	spec = strings.TrimSpace(spec)
-	if strings.HasSuffix(spec, ":*") { // claude's prefix match: "git log:*"
+	if tool != "bash" && strings.HasSuffix(spec, ":*") {
 		spec = strings.TrimSuffix(spec, ":*") + "*"
 	}
 	r := rules.Rule{Tool: tool, Pattern: spec, Behavior: rules.Decision(behavior), Source: "settings"}

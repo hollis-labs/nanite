@@ -15,18 +15,34 @@ import (
 )
 
 // RulePDP evaluates the authored tool rules and exposes their effective mode.
-type RulePDP struct{ engine *rules.Engine }
+type RulePDP struct {
+	engine *rules.Engine
+	// The library's plan and yolo modes skip authored rules. Apply those
+	// mode defaults only after checking the local deny rules.
+	override  *rules.Engine
+	patterned bool
+}
 
 func (p RulePDP) Evaluate(ctx context.Context, req policy.Request) (policy.Decision, error) {
 	input, _ := req.Context["input"].(map[string]any)
 	readOnly, _ := req.Context["read_only"].(bool)
 	destructive, _ := req.Context["destructive"].(bool)
-	check := p.engine.Check(ctx, req.Scope, req.Resource.ID, input, rules.ToolMeta{IsReadOnly: readOnly, IsDestructive: destructive})
+	meta := rules.ToolMeta{IsReadOnly: readOnly, IsDestructive: destructive}
+	var check rules.CheckResult
+	if req.Resource.ID == "bash" && p.patterned {
+		command, _ := input["command"].(string)
+		check = p.checkBash(ctx, req.Scope, command, meta)
+	} else {
+		check = p.engine.Check(ctx, req.Scope, req.Resource.ID, input, meta)
+	}
+	if check.Decision != rules.DecisionDeny && p.override != nil {
+		check = p.override.Check(ctx, req.Scope, req.Resource.ID, input, meta)
+	}
 	var effect policy.Effect
 	switch check.Decision {
 	case rules.DecisionAllow:
 		effect = policy.Allow
-		if p.engine.Mode() == rules.ModeDefault && isEdit(req.Resource.ID) && check.MatchedRule == nil {
+		if p.Mode() == string(rules.ModeDefault) && isEdit(req.Resource.ID) && check.MatchedRule == nil {
 			effect = policy.Ask
 			check.Reason = "default mode requires approval for file edits"
 		}
@@ -40,7 +56,12 @@ func (p RulePDP) Evaluate(ctx context.Context, req policy.Request) (policy.Decis
 	return policy.Decision{Effect: effect, Reason: check.Reason}, nil
 }
 
-func (p RulePDP) Mode() string { return string(p.engine.Mode()) }
+func (p RulePDP) Mode() string {
+	if p.override != nil {
+		return string(p.override.Mode())
+	}
+	return string(p.engine.Mode())
+}
 
 func Rules(mode string, data []byte) (*RulePDP, error) {
 	var file rules.PermissionsFile
@@ -64,7 +85,24 @@ func Rules(mode string, data []byte) (*RulePDP, error) {
 	if mode == "" {
 		mode = string(rules.ModeDefault)
 	}
-	return &RulePDP{rules.NewEngine(rules.Mode(mode), &file.Permissions, rules.WithFileEditTools("write_file", "edit_file"))}, nil
+	p := &RulePDP{}
+	effective := rules.Mode(mode)
+	if effective == rules.ModeYolo || effective == rules.ModePlan {
+		p.override = rules.NewEngine(effective, nil)
+		effective = rules.ModeDefault
+	}
+	for _, r := range file.Permissions.Rules {
+		if r.Pattern != "" {
+			p.patterned = true
+			break
+		}
+	}
+	matcher, err := commandMatcher(file.Permissions.Rules)
+	if err != nil {
+		return nil, err
+	}
+	p.engine = rules.NewEngine(effective, &file.Permissions, rules.WithFileEditTools("write_file", "edit_file"), rules.WithMatcher(matcher))
+	return p, nil
 }
 
 // Evaluate decides one tool call. extra is added to the request context; a

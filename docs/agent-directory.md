@@ -494,7 +494,15 @@ The first match within a behavior wins. The effective mode is
 | `default` | Read-only tools run. Tools that change something ask first. |
 | `accept-edits` | As `default`, and `write_file` and `edit_file` run without asking. |
 | `plan` | Read-only tools run. Everything else is denied; rules cannot allow it. |
-| `yolo` | Everything runs, including tools a rule denies. |
+| `yolo` | Explicit denies still block calls. Other calls skip rule prompts. |
+
+An authored deny applies in every mode, including to reads in plan mode.
+Bash patterns match the whole command. Write `git log *` or `git log:*` to
+include arguments and the bare command. A star can also occur inside a
+pattern. A bare pattern matches exactly. For a compound script Nanite checks
+individual commands for denies and asks. A pattern that allows one command
+does not automatically allow a compound script. Matching is textual and
+does not resolve aliases, variables or scripts run by another program.
 
 Something must answer an "ask". The interactive terminal prompts with
 `[y/N/always]`; `always` allows that tool for the rest of the conversation. A

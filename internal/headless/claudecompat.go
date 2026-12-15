@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -84,6 +85,12 @@ type Settings struct {
 	} `json:"permissions"`
 	Env   map[string]string `json:"env"`
 	Model string            `json:"model"`
+	// SystemPrompt and SystemPromptFile replace Nanite's base prompt, like
+	// --system-prompt and --system-prompt-file; a file can set one, not both.
+	// SystemPromptFile is relative to the settings file's directory (to the
+	// working directory for inline JSON).
+	SystemPrompt     *string `json:"systemPrompt"`
+	SystemPromptFile string  `json:"systemPromptFile"`
 	// Hooks are the file's hooks (internal/hookengine.Parse), not yet resolved across layers.
 	Hooks []hooks.Hook `json:"-"`
 	// Ignored lists the top-level keys Nanite does not use, so the caller can say so, and
@@ -129,8 +136,15 @@ func ReadSettings(v string) (Settings, error) {
 		return Settings{}, fmt.Errorf("--settings: %w", err)
 	}
 	source := v
-	if strings.HasPrefix(strings.TrimSpace(v), "{") {
+	inline := strings.HasPrefix(strings.TrimSpace(v), "{")
+	if inline {
 		source = "(inline)"
+	}
+	if s.SystemPrompt != nil && s.SystemPromptFile != "" {
+		return Settings{}, fmt.Errorf("settings %s: systemPrompt and systemPromptFile cannot both be set", source)
+	}
+	if s.SystemPromptFile != "" && !inline && !filepath.IsAbs(s.SystemPromptFile) {
+		s.SystemPromptFile = filepath.Join(filepath.Dir(v), s.SystemPromptFile)
 	}
 	// A hook Nanite cannot run as written (no onError, another type) refuses the whole file:
 	// Nanite does not start with a hook silently dropped or run in a guessed mode.
@@ -141,7 +155,7 @@ func ReadSettings(v string) (Settings, error) {
 	_ = json.Unmarshal(raw, &all)
 	for k := range all {
 		switch k {
-		case "permissions", "env", "model", "hooks":
+		case "permissions", "env", "model", "hooks", "systemPrompt", "systemPromptFile":
 		default:
 			s.Ignored = append(s.Ignored, k)
 		}

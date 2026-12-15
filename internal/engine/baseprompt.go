@@ -1,5 +1,14 @@
 package engine
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+
+	ctxpkg "github.com/hollis-labs/libs/agent/core/context"
+
+	"github.com/hollis-labs/nanite/internal/events"
+)
+
 // basePrompt is the engine-owned Universal slot entry: the base system
 // prompt every Nanite agent receives, ahead of everything else.
 //
@@ -36,7 +45,55 @@ Stay within bounds. Permissions decide what you may do, and a denial is an answe
 
 Check the result, then report it. Before you call work finished, verify it as far as the work allows, for example by rerunning, rereading or re-querying what you changed. Lead your reply with the outcome, then say what you did, what you verified and what you did not. Be brief and plain.`
 
-// universalBudget is the Universal slot's token budget. The library default
-// (550) predates the base prompt and would refuse it, so the engine plans and
-// assembles with this one; TestBasePromptFitsItsBudget keeps the two in step.
+// DefaultBasePrompt is the built-in base prompt, the Universal slot's entry
+// unless Config.BasePrompt replaces it.
+const DefaultBasePrompt = basePrompt
+
+// universalBudget is the Universal slot's token budget for the built-in base
+// prompt. The library default (550) predates the base prompt and would refuse
+// it, so the engine plans and assembles with this one;
+// TestBasePromptFitsItsBudget keeps the two in step. A replacement that is
+// larger gets a budget sized to it (see baseState).
 const universalBudget = 1000
+
+// Base prompt sources, as BasePromptInfo.Source reports them.
+const (
+	// BasePromptBuiltin is the built-in base prompt.
+	BasePromptBuiltin = "builtin"
+	// BasePromptReplaced is a replacement whose host gave no label.
+	BasePromptReplaced = "replaced"
+)
+
+// BasePromptInfo says which base prompt an agent runs with (events.BasePrompt).
+type BasePromptInfo = events.BasePrompt
+
+// baseState is the base prompt an engine runs with and the Universal slot
+// budget that fits it. It is fixed when the engine is made, so the
+// Universal block stays byte-stable across turns, roles and subtasks: every
+// conversation of the agent, child or root, uses the same one.
+type baseState struct {
+	text   string
+	budget int
+	info   BasePromptInfo
+}
+
+// resolveBase picks the base prompt: the built-in one when text is nil,
+// else *text (empty means none). A replacement larger than the built-in
+// budget gets a budget of its own size, so it is always shipped whole.
+func resolveBase(text *string, source string) baseState {
+	st := baseState{text: basePrompt, budget: universalBudget, info: BasePromptInfo{Source: BasePromptBuiltin}}
+	if text != nil {
+		st.text = *text
+		st.info.Source = source
+		if st.info.Source == "" {
+			st.info.Source = BasePromptReplaced
+		}
+	}
+	sum := sha256.Sum256([]byte(st.text))
+	st.info.Digest = hex.EncodeToString(sum[:])[:12]
+	if st.text != "" {
+		st.info.Tokens = (ctxpkg.DefaultEstimator{}).Estimate(st.text)
+	}
+	st.budget = max(st.budget, st.info.Tokens)
+	return st
+}

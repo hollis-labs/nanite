@@ -224,7 +224,7 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 		a, err := openAgent(cmd, app, dir, gate, sink, func(o *agent.Options) {
 			o.Model, o.PermissionMode, o.MCPServers, o.StrictMCP = opts.Model, opts.PermissionMode, opts.MCPServers, opts.StrictMCP
 			o.Instructions, o.PermissionRules, o.AddDirs, o.AddSkillDirs = opts.Instructions, opts.PermissionRules, opts.AddDirs, opts.AddSkillDirs
-			o.Hooks = opts.Hooks
+			o.Hooks, o.BasePrompt, o.BasePromptSource = opts.Hooks, opts.BasePrompt, opts.BasePromptSource
 			if ws != nil {
 				ws.options(o)
 			}

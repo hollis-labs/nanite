@@ -56,6 +56,21 @@ type RunStarted struct{ EventMeta }
 type SlotsAssembled struct {
 	EventMeta
 	Report slots.Report
+	// BasePrompt is the base prompt the turn's Universal slot carried.
+	BasePrompt BasePrompt
+}
+
+// BasePrompt says which base prompt a turn used, so a trace or an eval can
+// attribute results to it without carrying the text.
+type BasePrompt struct {
+	// Source is "builtin", the host's label for a replacement, or
+	// "replaced" when it gave none.
+	Source string `json:"source"`
+	// Digest is the first 12 hex digits of the text's SHA-256; the empty
+	// text (no base prompt) has one too.
+	Digest string `json:"digest"`
+	// Tokens is the text's estimated size; zero for no base prompt.
+	Tokens int `json:"tokens"`
 }
 
 // TextDelta contains newly generated assistant text.

@@ -2,6 +2,7 @@ const ActivityAuthWaiting untyped string
 type Agent struct
   (*Agent) AuthDecided(id string, status string)
   (*Agent) AuthRequest(ctx context.Context, id string) (AuthWaiting, error)
+  (*Agent) BasePrompt() BasePromptInfo
   (*Agent) BlockedConversations(ctx context.Context) ([]string, error)
   (*Agent) Capabilities() Capabilities
   (*Agent) Close() error
@@ -42,6 +43,11 @@ type AutoApproved = github.com/hollis-labs/nanite/internal/events.AutoApproved s
   field CallID string
   field Tool string
   field InputSummary string
+type BasePromptInfo = github.com/hollis-labs/nanite/internal/events.BasePrompt struct
+  field Source string
+  field Digest string
+  field Tokens int
+func BasePromptText(text string) *string
 type BudgetWarning = github.com/hollis-labs/nanite/internal/events.BudgetWarning struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
   field Day string
@@ -108,6 +114,7 @@ type ConversationInfo = github.com/hollis-labs/nanite/internal/store.Conversatio
   field CreatedAt time.Time
   field UpdatedAt time.Time
 type ConversationOption func(*ConversationInfo)
+const DefaultBasePrompt untyped string
 const DefaultCompactionPrompt untyped string
 var DenyGate github.com/hollis-labs/nanite/internal/permission.Gate
 type DispatchStart struct
@@ -272,6 +279,8 @@ type Options struct
   field StrictMCP bool
   field AddSkillDirs []string
   field Instructions []string
+  field BasePrompt *string
+  field BasePromptSource string
   field PermissionRules []PermissionRule
   field Hooks []Hook
   field ToolPackageEnv []string
@@ -477,6 +486,7 @@ type Slots struct
 type SlotsAssembled = github.com/hollis-labs/nanite/internal/events.SlotsAssembled struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
   field Report github.com/hollis-labs/nanite/internal/slots.Report
+  field BasePrompt github.com/hollis-labs/nanite/internal/events.BasePrompt
 const SourceAuto untyped string
 const SourceErrandPrefix untyped string
 const SourceNotice untyped string

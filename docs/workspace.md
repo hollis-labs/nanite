@@ -37,6 +37,11 @@ The agent reads, in this order, each one more specific than the last:
    itself is not read) when the workspace is under it, and at `/` when it is not.
 4. `--append-system-prompt` and `--append-system-prompt-file`.
 
+These all add to Nanite's base prompt, which comes first. To replace the base prompt itself, use
+`--system-prompt <text>` or `--system-prompt-file <path>` (`--system-prompt ""` for none), or set
+`systemPrompt` or `systemPromptFile` in a settings file (below). The flag wins, then the nearest
+settings file that sets one, then the built-in base prompt.
+
 Files are read when a session starts and are at most 1 MiB each.
 
 ## Project settings
@@ -45,13 +50,13 @@ A directory between `$HOME` and the workspace can hold:
 
 | File | What it sets |
 | --- | --- |
-| `.nanite/settings.json` | `model`, `permissions` (`allow`, `ask`, `deny` in claude's rule syntax, `defaultMode`, `additionalDirectories`), `env` and `hooks` ([hooks](hooks.md)): the same keys as `--settings` |
+| `.nanite/settings.json` | `model`, `permissions` (`allow`, `ask`, `deny` in claude's rule syntax, `defaultMode`, `additionalDirectories`), `env`, `hooks` ([hooks](hooks.md)), and `systemPrompt` or `systemPromptFile` (relative to the file's directory) to replace the base prompt: the same keys as `--settings` |
 | `.mcp.json` | MCP servers, in claude's shape |
 | `.nanite/skills/<name>/SKILL.md` | skills |
 
 `~/.nanite/settings.json` is the global settings file. The closest directory wins: settings are
 applied home first, then from the outermost directory in, so a nearer `model` or `defaultMode`
-replaces a farther one, while permission rules and additional directories add up (deny, then ask,
+(or `systemPrompt` / `systemPromptFile`) replaces a farther one, while permission rules and additional directories add up (deny, then ask,
 then allow, as always). A nearer `.mcp.json` server replaces one of the same name, and the home's
 `.mcp.json` comes under all of them. The command line comes last: `--model`, `--permission-mode`,
 `--settings`, `--mcp-config` (with `--strict-mcp-config`, only these servers) and the rest win

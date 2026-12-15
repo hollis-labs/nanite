@@ -21,6 +21,8 @@ type runtimeSession struct {
 	mu      sync.Mutex
 	ready   bool
 	emitter runtimeevents.Emitter
+	// base is the base prompt last reported for the session.
+	base BasePrompt
 }
 
 func NewRuntime(sink Sink, logger *slog.Logger) *Runtime {
@@ -72,6 +74,13 @@ func (r *Runtime) Observe(ctx context.Context, conversation, turn string, event 
 		}
 		emit(runtimeevents.KindSessionProcessing, nil)
 		emit(runtimeevents.KindTurnStarted, nil)
+	case SlotsAssembled:
+		// Which base prompt the session runs with, once and again if it changes.
+		if e.BasePrompt != session.base {
+			session.base = e.BasePrompt
+			emit(runtimeevents.KindAgentDelta, map[string]any{"phase": "base_prompt", "source": e.BasePrompt.Source,
+				"digest": e.BasePrompt.Digest, "tokens": e.BasePrompt.Tokens})
+		}
 	case TextDelta:
 		emit(runtimeevents.KindAgentDelta, map[string]any{"text": e.Text})
 	case Thinking:

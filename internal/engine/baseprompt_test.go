@@ -24,7 +24,7 @@ func TestResolveBase(t *testing.T) {
 		t.Fatalf("replaced base prompt = %+v", replaced)
 	}
 	if again := resolveBase(&short, "variant-a"); again.info.Digest != replaced.info.Digest || again.info.Source != "variant-a" {
-		t.Fatalf("same text, labelled = %+v, want digest %s", again.info, replaced.info.Digest)
+		t.Fatalf("same text, labeled = %+v, want digest %s", again.info, replaced.info.Digest)
 	}
 	empty := ""
 	if none := resolveBase(&empty, "none"); none.text != "" || none.info.Tokens != 0 || none.info.Source != "none" || none.info.Digest == "" {

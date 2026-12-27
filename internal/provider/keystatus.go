@@ -77,9 +77,9 @@ type Has func(ctx context.Context, ref string) (found, checked bool, err error)
 // set. Any other scheme (keychain, op, helper) is not looked at and counts as
 // absent. It is the probe for offering models, which must never read keys.
 func KeyRefPresent(_ context.Context, ref string) (found, checked bool, err error) {
-	r, perr := secrets.ParseRef(ref)
-	if perr != nil {
-		return false, true, nil
+	r, err := secrets.ParseRef(ref)
+	if err != nil {
+		return false, true, err
 	}
 	switch r.Scheme {
 	case "file":

@@ -86,6 +86,22 @@ func TestAuthStatusKeyRefSources(t *testing.T) {
 					t.Errorf("a valid %s reference: failed %v, output:\n%s", tc.name, failed, out)
 				}
 			})
+			t.Run(tc.name+"/"+mode+"/query", func(t *testing.T) {
+				// A valid reference with a query and fragment: only the scheme
+				// and path are shown, for file:// and op:// alike.
+				sealAuthEnv(t)
+				dir := t.TempDir()
+				if err := initAgent(dir); err != nil {
+					t.Fatal(err)
+				}
+				for _, ref := range []string{valid + "?x=" + marker + "#" + marker, "op://Fleet/gateway/item?x=" + marker} {
+					tc.set(t, dir, ref)
+					out, _ := authStatusRun(t, dir, args...)
+					if strings.Contains(out, marker) {
+						t.Fatalf("auth status shows a query or fragment of %s:\n%s", strings.SplitN(ref, "?", 2)[0], out)
+					}
+				}
+			})
 			t.Run(tc.name+"/"+mode+"/pasted", func(t *testing.T) {
 				sealAuthEnv(t)
 				dir := t.TempDir()

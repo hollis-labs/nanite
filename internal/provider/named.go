@@ -208,7 +208,7 @@ func NewNamed(spec Spec, cfg Config) (llmcontracts.Provider, error) {
 				cfg.Redactor.Add("provider key", value)
 				return value, nil
 			}
-			failures = append(failures, err)
+			failures = append(failures, keyRefError(err, k.ref))
 		}
 		if spec.KeyEnv != "" && os.Getenv("NANITE_PROVIDER_KEY_ENV") == "1" {
 			if value := os.Getenv(spec.KeyEnv); value != "" {

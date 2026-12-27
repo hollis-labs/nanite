@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -51,15 +52,22 @@ const RedactedKeyRef = "<redacted: not a key reference>"
 // DisplayKeyRef is how every key reference is shown, from any source (the
 // environment alias, the gateway variable, the configuration or
 // providers.yaml), in auth status, its JSON and errors: the scheme and path
-// of a reference in a scheme the resolver serves, nothing after a "?" or
-// "#", and RedactedKeyRef for anything else (a key pasted where its
+// of a reference in a scheme the resolver serves, never a query, fragment or
+// userinfo, and RedactedKeyRef for anything else (a key pasted where its
 // reference belongs, say).
 func DisplayKeyRef(ref string) string {
 	r, err := secrets.ParseRef(ref)
 	if err != nil || !keyRefSchemes[r.Scheme] {
 		return RedactedKeyRef
 	}
-	path := r.Key()
+	authority := r.Authority
+	if i := strings.LastIndex(authority, "@"); i >= 0 {
+		authority = authority[i+1:] // never userinfo
+	}
+	path := authority
+	if len(r.Path) > 0 {
+		path += "/" + strings.Join(r.Path, "/")
+	}
 	if r.Scheme == "file" && len(r.Path) == 1 {
 		path = r.Path[0]
 	}
@@ -67,6 +75,26 @@ func DisplayKeyRef(ref string) string {
 		path = path[:i]
 	}
 	return r.Scheme + "://" + path
+}
+
+// keyRefError is err from resolving ref, as DisplayKeyRef would show it: the
+// raw reference, its query or fragment and any userinfo never appear, even
+// where a resolver repeats them.
+func keyRefError(err error, ref string) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	msg = strings.ReplaceAll(msg, ref, DisplayKeyRef(ref))
+	if _, rest, ok := strings.Cut(ref, "://"); ok {
+		if i := strings.IndexAny(rest, "?#"); i >= 0 {
+			msg = strings.ReplaceAll(msg, rest[i:], "")
+		}
+		if at := strings.LastIndex(strings.SplitN(rest, "/", 2)[0], "@"); at >= 0 {
+			msg = strings.ReplaceAll(msg, rest[:at+1], "")
+		}
+	}
+	return errors.New(msg)
 }
 
 // validKeyRef reports whether ref is a key reference Nanite resolves: one

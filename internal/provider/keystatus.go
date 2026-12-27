@@ -48,7 +48,7 @@ func ResolveKey(ctx context.Context, provider string, gateway Gateway, resolver 
 			st.Found, st.Source = true, DisplayKeyRef(k.ref)
 			return resolved.Secret.Reveal(), st, nil
 		}
-		failures = append(failures, err)
+		failures = append(failures, keyRefError(err, k.ref))
 		if ctx.Err() != nil {
 			return "", st, ctx.Err()
 		}
@@ -121,7 +121,7 @@ func walk(ctx context.Context, st KeyStatus, refs []keyRef, envName string, has 
 			return st
 		}
 		if err != nil {
-			failures = append(failures, err)
+			failures = append(failures, keyRefError(err, ref))
 		}
 	}
 	if envName != "" && os.Getenv("NANITE_PROVIDER_KEY_ENV") == "1" {

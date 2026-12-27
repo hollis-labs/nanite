@@ -60,7 +60,7 @@ func TestConfigOptionsListed(t *testing.T) {
 		t.Fatalf("configOptions %+v, want model and effort", sess.ConfigOptions)
 	}
 	model, current := option(t, sess.ConfigOptions, ConfigModel)
-	if model.Category != "model" || model.Type != "select" || current != "test-model" || !slices.Contains(values(model), "test-model") {
+	if model.Category != "model" || model.Type != "select" || current != "anthropic/test-model" || !slices.Contains(values(model), "anthropic/test-model") {
 		t.Errorf("model option %+v (current %q)", model, current)
 	}
 	effort, current := option(t, sess.ConfigOptions, ConfigEffort)
@@ -92,7 +92,8 @@ func TestConfigOptionsApplyToNextTurn(t *testing.T) {
 	if resp, err = conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "claude-opus-5-5"); err != nil {
 		t.Fatal(err)
 	}
-	if _, v := option(t, resp.ConfigOptions, ConfigModel); v != "claude-opus-5-5" {
+	// A bare model resolves to its one provider and is answered qualified.
+	if _, v := option(t, resp.ConfigOptions, ConfigModel); v != "anthropic/claude-opus-5-5" {
 		t.Fatalf("model after set = %q", v)
 	}
 	if ups := configUpdates(c); len(ups) != 2 {
@@ -165,7 +166,7 @@ func TestConfigOptionsInvalid(t *testing.T) {
 	if _, v := option(t, loaded.ConfigOptions, ConfigEffort); v != "default" {
 		t.Errorf("effort after refused changes = %q", v)
 	}
-	if _, v := option(t, loaded.ConfigOptions, ConfigModel); v != "test-model" {
+	if _, v := option(t, loaded.ConfigOptions, ConfigModel); v != "anthropic/test-model" {
 		t.Errorf("model after refused changes = %q", v)
 	}
 }
@@ -185,7 +186,7 @@ func TestConfigOptionsSurviveCloseAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "claude-sonnet-5-5"); err != nil {
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "anthropic/claude-sonnet-5-5"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, "medium"); err != nil {
@@ -203,7 +204,7 @@ func TestConfigOptionsSurviveCloseAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, v := option(t, resumed.ConfigOptions, ConfigModel); v != "claude-sonnet-5-5" {
+	if _, v := option(t, resumed.ConfigOptions, ConfigModel); v != "anthropic/claude-sonnet-5-5" {
 		t.Errorf("resumed model %q", v)
 	}
 	if _, v := option(t, resumed.ConfigOptions, ConfigEffort); v != "medium" {
@@ -218,7 +219,7 @@ func TestConfigOptionsSurviveCloseAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, v := option(t, loaded.ConfigOptions, ConfigModel); v != "claude-sonnet-5-5" {
+	if _, v := option(t, loaded.ConfigOptions, ConfigModel); v != "anthropic/claude-sonnet-5-5" {
 		t.Errorf("loaded model %q", v)
 	}
 }

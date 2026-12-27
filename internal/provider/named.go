@@ -81,6 +81,11 @@ type Spec struct {
 	// compatible server that rejects them.
 	DisableAnthropicBeta bool `yaml:"disable_anthropic_beta,omitempty" json:"disable_anthropic_beta,omitempty"`
 	DisableCacheControl  bool `yaml:"disable_cache_control,omitempty" json:"disable_cache_control,omitempty"`
+	// Models are the models this provider serves on its wire, offered as a
+	// conversation's model choice (an ACP session's model option) besides
+	// the ones the use section names. A gateway whose aliases each speak one
+	// wire is one provider per wire, each listing its aliases.
+	Models []string `yaml:"models,omitempty" json:"models,omitempty"`
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -119,6 +124,16 @@ func (s Spec) Validate() error {
 	}
 	if s.Auth == AuthNone && (s.KeyRef != "" || s.KeyEnv != "") {
 		return fmt.Errorf("provider %s: auth none takes no key_ref or key_env", s.Name)
+	}
+	seen := map[string]bool{}
+	for _, m := range s.Models {
+		if strings.TrimSpace(m) == "" || strings.TrimSpace(m) != m {
+			return fmt.Errorf("provider %s: models must be non-empty names without surrounding spaces", s.Name)
+		}
+		if seen[m] {
+			return fmt.Errorf("provider %s: model %q is listed twice", s.Name, m)
+		}
+		seen[m] = true
 	}
 	if u, err := url.Parse(s.BaseURL); err != nil || u.Host == "" {
 		return fmt.Errorf("provider %s: base_url must be an http(s) URL", s.Name)

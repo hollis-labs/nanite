@@ -68,7 +68,7 @@ type Capabilities struct
   field ToolPolicy bool
 type ChoiceState = github.com/hollis-labs/nanite/internal/engine.ChoiceState struct
   field Model string
-  field Models []string
+  field Models []github.com/hollis-labs/nanite/internal/engine.ModelChoice
   field Effort string
   field Efforts []string
   field Mode string
@@ -299,6 +299,12 @@ type Message = github.com/hollis-labs/nanite/internal/store.Message struct
   field Blocks []github.com/hollis-labs/libs/llm/core/llmtypes.ContentBlock
   field CreatedAt time.Time
   field Seq int
+type ModelChoice = github.com/hollis-labs/nanite/internal/engine.ModelChoice struct
+  field ID string
+  field Provider string
+  field Model string
+  field Wire string
+func ModelID(provider string, model string) string
 type NoticePosted = github.com/hollis-labs/nanite/internal/events.NoticePosted struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
   field ID string
@@ -432,6 +438,7 @@ type ProviderSpec = github.com/hollis-labs/nanite/internal/provider.Spec struct
   field Scopes []string
   field DisableAnthropicBeta bool
   field DisableCacheControl bool
+  field Models []string
   (ProviderSpec) Validate() error
 type Question = github.com/hollis-labs/nanite/internal/events.Question struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta

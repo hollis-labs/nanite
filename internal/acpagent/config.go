@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
 	"github.com/hollis-labs/nanite/chatrunner"
@@ -14,7 +15,8 @@ import (
 // adapter profile from them.
 const (
 	// ConfigModel is the chat model (category model, select). Its values are
-	// the agent's models (agent.ChoiceState.Models).
+	// "<provider>/<model>" ids (agent.ChoiceState.Models); setting it also
+	// takes a bare model that resolves to one provider.
 	ConfigModel = "model"
 	// ConfigEffort is the reasoning effort (category thought_level, select):
 	// low, medium or high, or EffortDefault.
@@ -44,7 +46,7 @@ func configOptions(st engine.ChoiceState) []acp.ConfigOption {
 	model := acp.ConfigOption{ID: ConfigModel, Name: "Model", Description: "The model the session's turns use",
 		Category: "model", Type: "select", CurrentValue: jsonString(st.Model)}
 	for _, m := range st.Models {
-		model.Options = append(model.Options, acp.ConfigOptionValue{Value: m, Name: m})
+		model.Options = append(model.Options, acp.ConfigOptionValue{Value: m.ID, Name: fmt.Sprintf("%s (%s, %s)", m.Model, m.Provider, m.Wire)})
 	}
 	current := st.Effort
 	if st.Chosen.Effort == "" {

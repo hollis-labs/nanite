@@ -81,11 +81,69 @@ needs a Warden identity enrolled for each seat (`identity.yaml` in the agent dir
 gateway that accepts those tokens. It has not been verified for fleet seats as of 2026-12-27, so
 it is not the recommended setup yet.
 
+### Fleet seats: the LLM gateway
+
+Fleet seats use the fleet's LLM gateway (`https://<gateway>/api/llm-gateway`; the fleet's seat
+configuration has the host). Its model aliases
+are wire-specific: each alias answers on one API (Anthropic Messages, OpenAI Chat Completions or
+OpenAI Responses), and an alias asked on another wire answers `model_not_available`. So the seat's
+agent home names one provider per wire, each listing the aliases it serves, with `use.chat`
+selecting the default. `nanite acp` has no other flags than `-C`: the seat sets everything here
+through the home's files and the environment.
+
+The seat's environment points `NANITE_HOME` at that agent home (with its `host.yaml`, `agent.md`
+and this `providers.yaml`):
+
+```yaml
+# $NANITE_HOME/providers.yaml
+providers:
+  station-msg:                     # Anthropic Messages: base_url WITHOUT /v1
+    wire: anthropic
+    base_url: https://<gateway>/api/llm-gateway
+    key_ref: file:///srv/seat/llm-gateway.key
+    models: [anthropic-opus, anthropic-sonnet, go-haiku]
+  station:                         # OpenAI Responses: base_url WITH /v1
+    wire: openai-responses
+    base_url: https://<gateway>/api/llm-gateway/v1
+    key_ref: file:///srv/seat/llm-gateway.key
+    models: [go-gpt]
+  station-chat:                    # OpenAI Chat Completions: base_url WITH /v1
+    wire: openai-chat
+    base_url: https://<gateway>/api/llm-gateway/v1
+    key_ref: file:///srv/seat/llm-gateway.key
+    models: [go-glm, go-deepseek, openai-mini, gemini-flash]
+use:
+  chat: {provider: station, model: go-gpt}
+```
+
+| Wire | `base_url` | Requests go to |
+| --- | --- | --- |
+| `anthropic` | `…/api/llm-gateway` (no `/v1`) | `…/api/llm-gateway/v1/messages` |
+| `openai-responses` | `…/api/llm-gateway/v1` | `…/v1/responses` |
+| `openai-chat` | `…/api/llm-gateway/v1` | `…/v1/chat/completions` |
+
+An Anthropic-wire `base_url` that ends in `/v1` asks for `/v1/v1/messages`, which the gateway
+answers 404; the turn's error then says so. A model asked on a wire that does not serve it fails
+with `model_not_available` and an error naming the provider and wire to check. Verified on
+v0.22.0 (2026-12-27): `go-gpt` answers only on `openai-responses`; `go-glm`, `go-deepseek`,
+`openai-mini` and `gemini-flash` on `openai-chat` (`openai-mini` fails on Responses); the built-in
+`openai` provider picks the wrong wire for `go-gpt`, so name the wire explicitly as above.
+`anthropic-opus`, `anthropic-sonnet` and `go-haiku` answer on the Anthropic wire.
+
+The ACP `model` option then offers `station/go-gpt`, `station-chat/go-glm`,
+`station-msg/anthropic-opus` and the rest, and a session switches between them, and so between
+wires, with `set_config_option`. The key file follows the rules above (absolute path, `0600`); the
+seat passes its path, never its contents. `NANITE_PROVIDER_KEY_REF_<NAME>` (for example
+`NANITE_PROVIDER_KEY_REF_STATION`) overrides a provider's `key_ref` from the environment.
+`NANITE_DEFAULT_MODEL` is the model of a home whose `host.yaml` names none; `use.chat` comes
+before it, so with a gateway set `use.chat`.
+
 ### What the seat passes
 
-- The credential recipe above (one of them).
-- `NANITE_HOME`, when sessions should outlive the seat's `HOME`.
-- `NANITE_GATEWAY_URL`, for a gateway.
+- The credential recipe above (one of them), or for a fleet seat the gateway home's `key_ref`s.
+- `NANITE_HOME`: the seat's agent home for a fleet seat; otherwise when sessions should outlive
+  the seat's `HOME`.
+- `NANITE_GATEWAY_URL`, for a single gateway with the built-in provider.
 
 Nothing else is required. Check the same environment before the first session; `auth status`
 never shows the key:
@@ -187,8 +245,21 @@ session/new, session/load and session/resume answer with two `configOptions`, se
 
 | id | category | type | values | effect |
 | --- | --- | --- | --- | --- |
-| `model` | `model` | `select` | the agent's chat model, the other models it names for the same provider (providers.yaml uses, subtask variants), embedders' `Options.Models`, and for the built-in `anthropic` provider `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` | the chat model of the session's turns, as `--model` sets it for a run |
+| `model` | `model` | `select` | `<provider>/<model>` ids (below) | the chat model of the session's turns, on its provider: that provider's wire, `base_url` and key |
 | `effort` | `thought_level` | `select` | `default`, `low`, `medium`, `high` | how much the model reasons (below) |
+
+A model id is `<provider>/<model>`: the provider is a [providers.yaml](agent-directory.md)
+provider or a built-in one (`anthropic`, `openai`), and the id splits at its first `/` (provider
+names never contain one), so `station/go-gpt`, `station-msg/anthropic-opus` or
+`anthropic/claude-sonnet-5-5`. The model option offers, in order: the chat selection; the model of
+every providers.yaml `use` and subtask variant, on its provider; each named provider's `models`
+list; an embedder's `Options.Models` (on the chat provider); and, when the built-in `anthropic`
+provider is in use, its current models. Each value's name says its provider and wire
+(`go-glm (station-chat, openai-chat)`). Values and `currentValue` are always provider-qualified,
+and the session keeps the qualified id, so a resumed session uses the same provider.
+`set_config_option` also takes a bare model: the chat provider's if it offers it, else the one
+provider's that does; a bare model two other providers offer, or a model no provider offers, is
+`-32602`. Choosing a model of another provider sends the next turn through that provider.
 
 Effort reaches the provider as it takes it:
 

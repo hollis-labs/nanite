@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/events"
 	"github.com/hollis-labs/nanite/internal/permission"
+	nprovider "github.com/hollis-labs/nanite/internal/provider"
 	"github.com/hollis-labs/nanite/internal/provider/failure"
 	"github.com/hollis-labs/nanite/internal/provider/keepalive"
 	"github.com/hollis-labs/nanite/internal/provider/sampling"
@@ -265,9 +267,17 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 			return events.Result{}, err
 		}
 		if chosen.Model != "" {
-			if err := (definition.Overrides{Model: chosen.Model}).Apply(&def); err != nil {
-				return events.Result{}, err
+			sel, models := e.models(def)
+			c, err := resolveModel(sel, models, chosen.Model)
+			if err != nil {
+				// No longer offered: the id still names its provider.
+				p, m, ok := strings.Cut(chosen.Model, "/")
+				if !ok {
+					return events.Result{}, fmt.Errorf("the conversation's model %q: %w", chosen.Model, err)
+				}
+				c = ModelChoice{Provider: p, Model: m}
 			}
+			applyModel(&def, c)
 		}
 	}
 	if e.cfg.MaxOutputTokens > 0 {
@@ -879,8 +889,43 @@ func (x *execution) retry(ctx context.Context, err error, retries *int, runErr *
 		}
 	}
 
-	*runErr = err
+	*runErr = x.providerHint(err)
 	return runloop.Terminate
+}
+
+// providerHint adds what to check to a model request a gateway refused
+// because of how the provider is configured: an alias it does not serve on
+// the provider's wire (model_not_available), or an Anthropic-wire base_url
+// that ends in /v1 (the wire adds /v1/messages itself, so the gateway sees
+// /v1/v1/messages and answers 404).
+func (x *execution) providerHint(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	sel := x.definition.Use[authored.UseChat]
+	if x.info.ParentID != "" {
+		if s, ok := x.definition.Use[authored.UseSubtask]; ok {
+			sel = s
+		}
+	}
+	name := cmp.Or(sel.Provider, x.definition.Runtime.Provider)
+	spec, named := x.engine.cfg.Providers[name]
+	if !named {
+		spec, named = x.definition.Providers[name]
+	}
+	wire := name
+	if named {
+		wire = spec.Wire
+	}
+	model := x.definition.Runtime.Model
+	switch {
+	case strings.Contains(msg, "model_not_available"):
+		return fmt.Errorf("%w (the provider %s, wire %s, does not serve model %q: a gateway's aliases are wire-specific, so check that %s is offered on the %s wire, or choose the provider that serves it)", err, name, wire, model, model, wire)
+	case named && wire == nprovider.WireAnthropic && strings.HasSuffix(strings.TrimRight(spec.BaseURL, "/"), "/v1") && strings.Contains(msg, "404"):
+		return fmt.Errorf("%w (the provider %s speaks the anthropic wire, whose base_url has no /v1: the wire adds /v1/messages; its base_url %s ends in /v1)", err, name, spec.BaseURL)
+	}
+	return err
 }
 
 func (x *execution) compact(ctx context.Context, force bool) (retErr error) {

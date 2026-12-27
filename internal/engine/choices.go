@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/hollis-labs/libs/llm/core/llmcontracts"
 	"github.com/hollis-labs/nanite/internal/authored"
@@ -47,9 +49,10 @@ const minThinkingBudget = 1024
 // values.
 var ErrInvalidChoice = errors.New("invalid runtime choice")
 
-// Choices are a conversation's runtime choices: the chat model and the
-// reasoning effort its turns use, and the permission mode its tool calls
-// are decided in. "" leaves the agent's own.
+// Choices are a conversation's runtime choices: the chat model (a
+// "<provider>/<model>" id; SetChoices also takes a bare model it can resolve)
+// and the reasoning effort its turns use, and the permission mode its tool
+// calls are decided in. "" leaves the agent's own.
 type Choices struct {
 	Model          string
 	Effort         string
@@ -61,8 +64,10 @@ type Choices struct {
 // does by default), the values a choice may name, and the conversation's own
 // choices.
 type ChoiceState struct {
+	// Model is the "<provider>/<model>" id of the model the next turn uses;
+	// Models are the ones that may be chosen.
 	Model   string
-	Models  []string
+	Models  []ModelChoice
 	Effort  string
 	Efforts []string
 	// Mode is the permission mode the next tool decision uses; Modes lists
@@ -89,20 +94,25 @@ func (e *Engine) Choices(ctx context.Context, conversation string) (ChoiceState,
 		return ChoiceState{}, err
 	}
 	sel, models := e.models(def)
+	current := ModelID(sel.Provider, sel.Model)
+	if chosen.Model != "" {
+		// A choice the agent no longer offers is still what the next turn
+		// uses (if it resolves), so it is listed.
+		if c, err := resolveModel(sel, models, chosen.Model); err == nil {
+			current = c.ID
+		} else if p, m, ok := strings.Cut(chosen.Model, "/"); ok {
+			current = chosen.Model
+			models = append(models, ModelChoice{ID: chosen.Model, Provider: p, Model: m, Wire: e.wireOf(def, p)})
+		}
+	}
 	mode, err := authoredMode(def.Snapshot.Profile.Permissions.Mode, def.Rules)
 	if err != nil {
 		return ChoiceState{}, err
 	}
-	st := ChoiceState{Model: sel.Model, Models: models, Effort: e.defaultEffort(), Efforts: slices.Clone(Efforts),
+	st := ChoiceState{Model: current, Models: models, Effort: e.defaultEffort(), Efforts: slices.Clone(Efforts),
 		Mode: mode, Modes: slices.Clone(Modes), Chosen: chosen}
 	if chosen.PermissionMode != "" {
 		st.Mode = chosen.PermissionMode
-	}
-	if chosen.Model != "" {
-		st.Model = chosen.Model
-		if !slices.Contains(st.Models, chosen.Model) {
-			st.Models = append(st.Models, chosen.Model)
-		}
 	}
 	if chosen.Effort != "" {
 		st.Effort = chosen.Effort
@@ -130,9 +140,14 @@ func (e *Engine) SetChoices(ctx context.Context, conversation string, c Choices)
 		if err != nil {
 			return err
 		}
-		if _, models := e.models(def); !slices.Contains(models, c.Model) {
-			return fmt.Errorf("%w: model %q (want one of %v)", ErrInvalidChoice, c.Model, models)
+		sel, models := e.models(def)
+		choice, err := resolveModel(sel, models, c.Model)
+		if err != nil {
+			return err
 		}
+		// Kept provider-qualified, so the choice means the same provider
+		// after a resume whatever the agent's chat provider is then.
+		c.Model = choice.ID
 	}
 	prev, err := e.chosen(ctx, conversation)
 	if err != nil {
@@ -179,41 +194,124 @@ func (e *Engine) chatDefinition() (definition.Definition, error) {
 	return def, err
 }
 
-// models is the chat selection and the models a conversation may choose:
-// the selected one, those the agent names for the same provider (its uses
-// and subtask variants), the host's Models, and the current models of a
-// built-in provider.
-func (e *Engine) models(def definition.Definition) (authored.Selection, []string) {
+// ModelChoice is one model a conversation may choose: ID is
+// "<provider>/<model>", the provider a providers.yaml provider or a built-in
+// (anthropic, openai), and Wire the wire it speaks.
+type ModelChoice struct {
+	ID, Provider, Model, Wire string
+}
+
+// ModelID is the id of model on provider: "<provider>/<model>". Provider
+// names never contain "/", so the id splits at its first "/".
+func ModelID(provider, model string) string { return provider + "/" + model }
+
+// models is the chat selection and the models a conversation may choose, in
+// order: the selected one; those every use and subtask variant names, on
+// their providers; each named provider's models list; the host's Models (on
+// the chat provider); and the current models of the built-in anthropic
+// provider when it is in use.
+func (e *Engine) models(def definition.Definition) (authored.Selection, []ModelChoice) {
 	sel, ok := def.Use[authored.UseChat]
 	if !ok {
 		sel = authored.Selection{Provider: def.Runtime.Provider, Model: def.Runtime.Model}
 	}
-	var out []string
-	add := func(m string) {
-		if m != "" && !slices.Contains(out, m) {
-			out = append(out, m)
+	var out []ModelChoice
+	add := func(provider, model string) {
+		if provider == "" || model == "" {
+			return
 		}
+		id := ModelID(provider, model)
+		if slices.ContainsFunc(out, func(c ModelChoice) bool { return c.ID == id }) {
+			return
+		}
+		out = append(out, ModelChoice{ID: id, Provider: provider, Model: model, Wire: e.wireOf(def, provider)})
 	}
-	add(sel.Model)
+	add(sel.Provider, sel.Model)
 	for _, use := range slices.Sorted(maps.Keys(def.Use)) {
-		if u := def.Use[use]; u.Provider == sel.Provider {
-			add(u.Model)
-		}
+		add(def.Use[use].Provider, def.Use[use].Model)
 	}
 	if variants, err := subagent.Load(e.cfg.Dir); err == nil {
 		for _, name := range slices.Sorted(maps.Keys(variants)) {
-			if v := variants[name]; v.Provider == "" || v.Provider == sel.Provider {
-				add(v.Model)
-			}
+			v := variants[name]
+			add(cmp.Or(v.Provider, sel.Provider), v.Model)
+		}
+	}
+	named := maps.Clone(def.Providers)
+	if named == nil {
+		named = map[string]provider.Spec{}
+	}
+	maps.Copy(named, e.cfg.Providers)
+	for _, name := range slices.Sorted(maps.Keys(named)) {
+		for _, m := range named[name].Models {
+			add(name, m)
 		}
 	}
 	for _, m := range e.cfg.Models {
-		add(m)
+		add(sel.Provider, m)
 	}
-	for _, m := range knownModels[sel.Provider] {
-		add(m)
+	if slices.ContainsFunc(out, func(c ModelChoice) bool { return c.Provider == provider.BuiltinAnthropic }) {
+		for _, m := range knownModels[provider.BuiltinAnthropic] {
+			add(provider.BuiltinAnthropic, m)
+		}
 	}
 	return sel, out
+}
+
+// wireOf is the wire provider speaks: a named provider's, or the built-in's
+// own name.
+func (e *Engine) wireOf(def definition.Definition, name string) string {
+	if spec, ok := e.cfg.Providers[name]; ok {
+		return spec.Wire
+	}
+	if spec, ok := def.Providers[name]; ok {
+		return spec.Wire
+	}
+	return name
+}
+
+// resolveModel finds the choice value names: a "<provider>/<model>" id, or a
+// bare model, which is the chat provider's if it offers it, else the one
+// provider's that does. Anything else is ErrInvalidChoice.
+func resolveModel(sel authored.Selection, models []ModelChoice, value string) (ModelChoice, error) {
+	if i := slices.IndexFunc(models, func(c ModelChoice) bool { return c.ID == value }); i >= 0 {
+		return models[i], nil
+	}
+	var matches []ModelChoice
+	for _, c := range models {
+		if c.Model == value {
+			if c.Provider == sel.Provider {
+				return c, nil
+			}
+			matches = append(matches, c)
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0], nil
+	case 0:
+		ids := make([]string, len(models))
+		for i, c := range models {
+			ids[i] = c.ID
+		}
+		return ModelChoice{}, fmt.Errorf("%w: unknown model %q (want one of %v)", ErrInvalidChoice, value, ids)
+	}
+	ids := make([]string, len(matches))
+	for i, c := range matches {
+		ids[i] = c.ID
+	}
+	return ModelChoice{}, fmt.Errorf("%w: ambiguous model %q: %s", ErrInvalidChoice, value, strings.Join(ids, ", "))
+}
+
+// applyModel makes c the definition's chat selection: its provider and
+// model, so a turn routes through that provider's wire, base_url and key.
+func applyModel(def *definition.Definition, c ModelChoice) {
+	use := maps.Clone(def.Use)
+	if use == nil {
+		use = map[string]authored.Selection{}
+	}
+	use[authored.UseChat] = authored.Selection{Provider: c.Provider, Model: c.Model}
+	def.Use = use
+	def.Runtime.Model = c.Model
 }
 
 // defaultEffort is the effort of a conversation that has chosen none: the

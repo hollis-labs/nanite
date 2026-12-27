@@ -57,6 +57,9 @@ type testHost struct {
 	// builtins are Nanite's tool groups it is offered (none when nil: the
 	// test profile is embedded).
 	builtins []tools.BuiltinGroup
+	// realProviders runs the agent's own providers (providers.yaml) instead
+	// of model.
+	realProviders bool
 }
 
 func newTestHost(t testing.TB, root string) *testHost {
@@ -87,6 +90,9 @@ func (h *testHost) Open(ctx context.Context, id, cwd string, _ []acp.MCPServer, 
 	}
 	o.Agent.Dir, o.Agent.WorkDir, o.Agent.Provider, o.Agent.GlobalSkillsDir = h.dir, cwd, model, "-"
 	o.Agent.Builtins = h.builtins
+	if h.realProviders {
+		o.Agent.Provider = nil
+	}
 	r, err := chatrunner.Open(ctx, o)
 	if err != nil || len(h.tools) == 0 {
 		return r, err

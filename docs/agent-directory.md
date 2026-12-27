@@ -335,6 +335,14 @@ Each provider entry has:
   `credential`) is refused; put the credential behind `key_ref`.
 - Optional `disable_anthropic_beta` and `disable_cache_control`: for an
   Anthropic-compatible endpoint that rejects them.
+- Optional `models`: the models the provider serves on its wire, offered as a
+  conversation's model choice (an ACP session's `model` option, as
+  `<provider>/<model>`) besides the ones `use` names. A gateway whose aliases
+  each answer on one wire is one provider per wire, each listing its aliases
+  ([ACP](acp.md#fleet-seats-the-llm-gateway)).
+- `NANITE_PROVIDER_KEY_REF_<NAME>` in the environment (the name in upper
+  case, other characters than letters and digits made `_`) is tried before
+  `key_ref`.
 
 The names `anthropic` and `openai` are the built-in providers above and cannot
 be redefined.

@@ -24,6 +24,11 @@
   Embedders get `Conversation.Choices` and `SetChoices`, `Options.Models`, `Options.Effort`,
   `ErrInvalidChoice` and the `Effort*` constants; the context manifest records `effort`. See
   [config options](docs/acp.md#config-options).
+  Model ids are `<provider>/<model>` (`station/go-gpt`): the option lists every providers.yaml
+  provider's models (from `use`, subtask variants and a provider's new `models` list), and a
+  choice routes the next turn through its provider's wire, `base_url` and key; the session keeps
+  the qualified id. A gateway refusal from a misconfigured provider (`model_not_available` on the
+  wrong wire, or an Anthropic-wire `base_url` ending in `/v1`) says what to check.
 - **ACP steering.** `nanite acp` advertises `_meta.steering.supported` in the initialize result
   and serves `_session/steering`: input sent during a turn joins it (`injected`) and goes to the
   model with its next request; with no turn running the answer is `promptRequired`. Embedders

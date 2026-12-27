@@ -58,6 +58,13 @@ var ErrInputClosed = engine.ErrInputClosed
 // effort. "" leaves the agent's own.
 type Choices = engine.Choices
 
+// ModelChoice is one model a conversation may choose: its
+// "<provider>/<model>" ID, provider, model and the provider's wire.
+type ModelChoice = engine.ModelChoice
+
+// ModelID is the "<provider>/<model>" id of a model on a provider.
+func ModelID(provider, model string) string { return engine.ModelID(provider, model) }
+
 // ChoiceState is a conversation's effective model and effort, the values
 // that may be chosen and its own choices.
 type ChoiceState = engine.ChoiceState

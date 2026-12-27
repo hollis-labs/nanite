@@ -253,6 +253,9 @@ func (e *Engine) warnSkippedSkills(skipped []definition.SkippedSkill) {
 // (anthropic, openai), and Wire the wire it speaks.
 type ModelChoice struct {
 	ID, Provider, Model, Wire string
+	// Effort is the model's providers.yaml effort hint (adaptive, budget,
+	// none), "" when its name decides.
+	Effort string
 }
 
 // ModelID is the id of model on provider: "<provider>/<model>". Provider
@@ -278,7 +281,7 @@ func (e *Engine) models(ctx context.Context, def definition.Definition) (authore
 		if slices.ContainsFunc(out, func(c ModelChoice) bool { return c.ID == id }) {
 			return
 		}
-		out = append(out, ModelChoice{ID: id, Provider: provider, Model: model, Wire: e.wireOf(def, provider)})
+		out = append(out, ModelChoice{ID: id, Provider: provider, Model: model, Wire: e.wireOf(def, provider), Effort: e.effortHint(def, provider, model)})
 	}
 	add(sel.Provider, sel.Model)
 	for _, use := range slices.Sorted(maps.Keys(def.Use)) {
@@ -297,7 +300,7 @@ func (e *Engine) models(ctx context.Context, def definition.Definition) (authore
 	maps.Copy(named, e.cfg.Providers)
 	for _, name := range slices.Sorted(maps.Keys(named)) {
 		for _, m := range named[name].Models {
-			add(name, m)
+			add(name, m.ID)
 		}
 	}
 	for _, m := range e.cfg.Models {
@@ -332,7 +335,7 @@ func (e *Engine) choiceOf(def definition.Definition, models []ModelChoice, id st
 		return models[i]
 	}
 	p, m, _ := strings.Cut(id, "/")
-	return ModelChoice{ID: id, Provider: p, Model: m, Wire: e.wireOf(def, p)}
+	return ModelChoice{ID: id, Provider: p, Model: m, Wire: e.wireOf(def, p), Effort: e.effortHint(def, p, m)}
 }
 
 // effortsFor are the efforts a model takes, besides the default (none
@@ -342,6 +345,13 @@ func (e *Engine) choiceOf(def definition.Definition, models []ModelChoice, id st
 // gateway alias on the anthropic wire is not known to take a thinking
 // budget or an effort level, so they take only the default.
 func effortsFor(c ModelChoice) []string {
+	// A providers.yaml effort hint decides first.
+	switch c.Effort {
+	case provider.EffortNone:
+		return nil
+	case provider.EffortAdaptive, provider.EffortBudget:
+		return slices.Clone(Efforts)
+	}
 	switch c.Wire {
 	case provider.WireAnthropic:
 		if strings.HasPrefix(strings.ToLower(c.Model), "claude-") {
@@ -352,6 +362,18 @@ func effortsFor(c ModelChoice) []string {
 		return slices.Clone(Efforts)
 	}
 	return nil
+}
+
+// effortHint is the providers.yaml effort hint of model on a named
+// provider, "" for a built-in or when none is given.
+func (e *Engine) effortHint(def definition.Definition, name, model string) string {
+	if spec, ok := e.cfg.Providers[name]; ok {
+		return spec.EffortFor(model)
+	}
+	if spec, ok := def.Providers[name]; ok {
+		return spec.EffortFor(model)
+	}
+	return ""
 }
 
 // wireOf is the wire provider speaks: a named provider's, or the built-in's

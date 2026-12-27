@@ -339,7 +339,15 @@ Each provider entry has:
   conversation's model choice (an ACP session's `model` option, as
   `<provider>/<model>`) besides the ones `use` names. A gateway whose aliases
   each answer on one wire is one provider per wire, each listing its aliases
-  ([ACP](acp.md#fleet-seats-the-llm-gateway)).
+  ([ACP](acp.md#fleet-seats-the-llm-gateway)). An entry is a name, or
+  `{id: <name>, effort: <hint>}`.
+- Optional `effort` (on the provider, or on a `models` entry, which wins): how
+  the models take a reasoning effort when their names do not tell (a gateway
+  alias): `adaptive` (adaptive thinking with an effort level, Claude 4.6 and
+  later), `budget` (a thinking budget, older Claude models) or `none` (no
+  effort; only `default` is offered). Without a hint the name decides (Claude
+  model ids on the anthropic wire; the OpenAI reasoning wires). `nanite
+  validate` refuses any other value.
 - `NANITE_PROVIDER_KEY_REF_<NAME>` in the environment (the name in upper
   case, other characters than letters and digits made `_`) is tried before
   `key_ref`.

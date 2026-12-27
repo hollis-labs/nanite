@@ -18,3 +18,18 @@ func EffortFrom(ctx context.Context) string {
 	e, _ := ctx.Value(effortKey{}).(string)
 	return e
 }
+
+type effortModeKey struct{}
+
+// WithEffortMode carries how the turn's model takes its effort (a
+// providers.yaml effort hint: adaptive, budget or none) to the adapter, for
+// a model whose name does not tell (a gateway alias).
+func WithEffortMode(ctx context.Context, mode string) context.Context {
+	return context.WithValue(ctx, effortModeKey{}, mode)
+}
+
+// EffortModeFrom returns the hint WithEffortMode set, "" when none.
+func EffortModeFrom(ctx context.Context) string {
+	m, _ := ctx.Value(effortModeKey{}).(string)
+	return m
+}

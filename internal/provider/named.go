@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"maps"
 	"net/url"
 	"os"
@@ -84,8 +85,76 @@ type Spec struct {
 	// Models are the models this provider serves on its wire, offered as a
 	// conversation's model choice (an ACP session's model option) besides
 	// the ones the use section names. A gateway whose aliases each speak one
-	// wire is one provider per wire, each listing its aliases.
-	Models []string `yaml:"models,omitempty" json:"models,omitempty"`
+	// wire is one provider per wire, each listing its aliases. An entry is a
+	// name, or {id, effort} to say how that model takes an effort.
+	Models []ModelEntry `yaml:"models,omitempty" json:"models,omitempty"`
+	// Effort says how this provider's models take a reasoning effort when
+	// the name does not tell: EffortAdaptive, EffortBudget or EffortNone. A
+	// model entry's own effort comes first. Empty: inferred from the model
+	// name (Claude models on the anthropic wire, the OpenAI reasoning wires).
+	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
+}
+
+// Effort hints: how a model takes a reasoning effort.
+const (
+	// EffortAdaptive: adaptive thinking with an effort level (Anthropic
+	// output_config.effort), as Claude 4.6 and later take it.
+	EffortAdaptive = "adaptive"
+	// EffortBudget: a thinking budget (Anthropic budget_tokens), as older
+	// Claude models take it.
+	EffortBudget = "budget"
+	// EffortNone: the model takes no effort; only default is offered.
+	EffortNone = "none"
+)
+
+// ModelEntry is one model of a named provider: its id and, optionally, how
+// it takes an effort (an effort hint). In providers.yaml an entry is a name
+// or {id, effort}.
+type ModelEntry struct {
+	ID     string `json:"id"`
+	Effort string `json:"effort,omitempty"`
+}
+
+// UnmarshalYAML reads a plain name or {id, effort}.
+func (m *ModelEntry) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		return node.Decode(&m.ID)
+	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if k := node.Content[i].Value; k != "id" && k != "effort" {
+				return fmt.Errorf("line %d: model entry field %q (want id and effort)", node.Content[i].Line, k)
+			}
+		}
+	}
+	var full struct {
+		ID     string `yaml:"id"`
+		Effort string `yaml:"effort"`
+	}
+	if err := node.Decode(&full); err != nil {
+		return err
+	}
+	m.ID, m.Effort = full.ID, full.Effort
+	return nil
+}
+
+func validEffortHint(hint string) bool {
+	switch hint {
+	case "", EffortAdaptive, EffortBudget, EffortNone:
+		return true
+	}
+	return false
+}
+
+// EffortFor is how the provider's model takes an effort: the model entry's
+// hint, else the provider's, else "" (inferred from the name).
+func (s Spec) EffortFor(model string) string {
+	for _, m := range s.Models {
+		if m.ID == model && m.Effort != "" {
+			return m.Effort
+		}
+	}
+	return s.Effort
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -125,15 +194,21 @@ func (s Spec) Validate() error {
 	if s.Auth == AuthNone && (s.KeyRef != "" || s.KeyEnv != "") {
 		return fmt.Errorf("provider %s: auth none takes no key_ref or key_env", s.Name)
 	}
+	if !validEffortHint(s.Effort) {
+		return fmt.Errorf("provider %s: effort %q must be adaptive, budget or none", s.Name, s.Effort)
+	}
 	seen := map[string]bool{}
 	for _, m := range s.Models {
-		if strings.TrimSpace(m) == "" || strings.TrimSpace(m) != m {
+		if strings.TrimSpace(m.ID) == "" || strings.TrimSpace(m.ID) != m.ID {
 			return fmt.Errorf("provider %s: models must be non-empty names without surrounding spaces", s.Name)
 		}
-		if seen[m] {
-			return fmt.Errorf("provider %s: model %q is listed twice", s.Name, m)
+		if seen[m.ID] {
+			return fmt.Errorf("provider %s: model %q is listed twice", s.Name, m.ID)
 		}
-		seen[m] = true
+		if !validEffortHint(m.Effort) {
+			return fmt.Errorf("provider %s: model %s: effort %q must be adaptive, budget or none", s.Name, m.ID, m.Effort)
+		}
+		seen[m.ID] = true
 	}
 	if u, err := url.Parse(s.BaseURL); err != nil || u.Host == "" {
 		return fmt.Errorf("provider %s: base_url must be an http(s) URL", s.Name)

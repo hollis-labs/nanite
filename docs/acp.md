@@ -102,7 +102,7 @@ providers:
   station-chat:   {wire: openai-chat,      base_url: https://<gateway>/api/llm-gateway/v1, key_ref: file://<home>/.config/nanite/gateway.key,
                    models: [go-glm, go-deepseek, go-deepseek-pro, openai-mini, gemini-flash]}
   station-claude: {wire: anthropic,        base_url: https://<gateway>/api/llm-gateway,    key_ref: file://<home>/.config/nanite/gateway.key,
-                   models: [anthropic-sonnet, anthropic-opus, go-haiku]}
+                   models: [{id: anthropic-sonnet, effort: adaptive}, {id: anthropic-opus, effort: adaptive}, go-haiku]}
 use:
   chat: {provider: station-claude, model: anthropic-sonnet}   # the fleet default
 ```
@@ -264,7 +264,11 @@ and the session keeps the qualified id, so a resumed session uses the same provi
 provider's that does; a bare model two other providers offer, or a model no provider offers, is
 `-32602`. Choosing a model of another provider sends the next turn through that provider.
 
-The `effort` values are `default` and the levels the current model takes: `low`, `medium` and
+A providers.yaml effort hint (`effort: adaptive | budget | none` on a provider or a `models`
+entry, [agent-directory.md](agent-directory.md)) decides first, for a model whose name says
+nothing, such as a gateway alias: `adaptive` and `budget` offer `low`, `medium` and `high` (sent as
+adaptive thinking with `output_config.effort`, or as a thinking budget), `none` only `default`.
+Without a hint, the `effort` values are `default` and the levels the current model takes: `low`, `medium` and
 `high` on the Anthropic wire for a Claude model (`claude-*`) and on the `openai` and
 `openai-responses` wires; only `default` on `openai-chat` (Chat Completions carries no effort) and
 for a gateway alias on the Anthropic wire (`anthropic-opus`; Nanite does not know whether it takes

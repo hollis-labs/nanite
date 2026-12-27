@@ -403,3 +403,80 @@ func TestEffortDefaultSendsNoReasoning(t *testing.T) {
 		}
 	}
 }
+
+// providers.yaml effort hints decide which efforts a gateway alias takes
+// and how they are sent (D1): adaptive sends thinking adaptive with
+// output_config.effort, budget a thinking budget, and none (or no hint on
+// an alias whose name says nothing) offers only default.
+func TestGatewayEffortHints(t *testing.T) {
+	g := newFakeGateway(t)
+	h, root := gatewayAgent(t, g)
+	raw, err := os.ReadFile(filepath.Join(root, "providers.yaml")) // #nosec G304 -- the test's temporary agent directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers := strings.Replace(string(raw), "    models: [anthropic-sonnet, anthropic-opus, go-haiku]",
+		"    models: [{id: anthropic-sonnet, effort: adaptive}, {id: anthropic-opus, effort: adaptive}, {id: go-haiku, effort: budget}, {id: anthropic-none, effort: none}, anthropic-plain]", 1)
+	if providers == string(raw) {
+		t.Fatal("fixture shape changed")
+	}
+	if err := os.WriteFile(filepath.Join(root, "providers.yaml"), []byte(providers), 0o600); err != nil { // #nosec G703 -- the test's temporary agent directory.
+		t.Fatal(err)
+	}
+	a := New(h)
+	a.newID = counter()
+	conn, _, _ := recordedConn(t, a, &client{})
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	efforts := func(model string) []string {
+		t.Helper()
+		resp, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, _ := option(t, resp.ConfigOptions, ConfigEffort)
+		return values(o)
+	}
+	last := func() map[string]any {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.bodies[len(g.bodies)-1]
+	}
+	all := []string{"default", "low", "medium", "high"}
+	for model, want := range map[string][]string{
+		"station-claude/anthropic-none":  {"default"},
+		"station-claude/anthropic-plain": {"default"},
+		"station-claude/go-haiku":        all,
+		"station-claude/anthropic-opus":  all,
+	} {
+		if got := efforts(model); !slices.Equal(got, want) {
+			t.Errorf("%s efforts %q, want %q", model, got, want)
+		}
+	}
+	// anthropic-opus (adaptive) at high: adaptive thinking and the level.
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, "high"); err != nil {
+		t.Fatal(err)
+	}
+	say(t, conn, sess.SessionID, "think")
+	body := last()
+	if th, _ := body["thinking"].(map[string]any); th["type"] != "adaptive" {
+		t.Errorf("adaptive hint sends thinking %v", body["thinking"])
+	}
+	if oc, _ := body["output_config"].(map[string]any); oc["effort"] != "high" {
+		t.Errorf("adaptive hint sends output_config %v", body["output_config"])
+	}
+	// go-haiku (budget) at high: a thinking budget, no output_config.
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "station-claude/go-haiku"); err != nil {
+		t.Fatal(err)
+	}
+	say(t, conn, sess.SessionID, "think")
+	body = last()
+	if th, _ := body["thinking"].(map[string]any); th["type"] != "enabled" || th["budget_tokens"] == nil {
+		t.Errorf("budget hint sends thinking %v", body["thinking"])
+	}
+	if _, found := body["output_config"]; found {
+		t.Errorf("budget hint sends output_config %v", body["output_config"])
+	}
+}

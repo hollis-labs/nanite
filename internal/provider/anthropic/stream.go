@@ -47,7 +47,7 @@ func (c *Client) StreamChat(ctx context.Context, in llmtypes.ChatRequest) (<-cha
 	}
 	reasoningCfg := llmcontracts.ReasoningConfigFromContext(ctx)
 	effort := adaptiveEffort(ctx, model)
-	interleavedThinking := effort == "" && c.interleavedThinking(reasoningCfg, model)
+	interleavedThinking := effort == "" && c.thinkingBudget(ctx, reasoningCfg, model)
 	params := c.buildRequestParams(ctx, in, model, interleavedThinking, reasoningCfg)
 
 	// Marshal the params once so the rate-budget pre-flight estimate uses

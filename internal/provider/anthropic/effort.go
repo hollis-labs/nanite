@@ -14,7 +14,19 @@ import (
 // (no effort chosen, or an older model, which uses the budget in
 // llmcontracts.ReasoningConfig instead).
 func adaptiveEffort(ctx context.Context, model string) string {
-	if e := sampling.EffortFrom(ctx); e != "" && modelSupportsAdaptiveThinking(model) {
+	e := sampling.EffortFrom(ctx)
+	if e == "" {
+		return ""
+	}
+	// A providers.yaml effort hint says how the model takes it when its
+	// name does not (a gateway alias such as anthropic-opus).
+	switch sampling.EffortModeFrom(ctx) {
+	case "adaptive":
+		return e
+	case "budget", "none":
+		return ""
+	}
+	if modelSupportsAdaptiveThinking(model) {
 		return e
 	}
 	return ""

@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"context"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 
 	"github.com/anthropics/anthropic-sdk-go/option"
 	llmcontracts "github.com/hollis-labs/libs/llm/core/llmcontracts"
@@ -34,6 +35,19 @@ func (c *Client) interleavedThinking(cfg llmcontracts.ReasoningConfig, model str
 		return false
 	}
 	return shouldEnableInterleavedThinking(cfg, model)
+}
+
+// thinkingBudget is interleavedThinking for a request: also on for a model
+// whose name is not a Claude model id when its providers.yaml effort hint
+// says it takes a thinking budget (a gateway alias).
+func (c *Client) thinkingBudget(ctx context.Context, cfg llmcontracts.ReasoningConfig, model string) bool {
+	if sampling.EffortModeFrom(ctx) == "budget" {
+		if c.gw != nil && c.gw.DisableAnthropicBeta {
+			return false
+		}
+		return cfg.Enabled && cfg.BudgetTokens > 0 && cfg.BetasHeader == InterleavedThinkingBetaHeader
+	}
+	return c.interleavedThinking(cfg, model)
 }
 
 // requestOptions are the per-call options: the anthropic-beta header (unless

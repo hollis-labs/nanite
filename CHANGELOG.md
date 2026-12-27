@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.23.5
+
+- **Effort hints in providers.yaml (D1).** A provider or a `models` entry (now a name or
+  `{id, effort}`) can say how a model takes a reasoning effort when its name does not tell, as for
+  a gateway alias: `adaptive` (adaptive thinking with `output_config.effort`), `budget` (a thinking
+  budget) or `none` (only `default` offered). The ACP `effort` option and each request follow it;
+  without a hint the name decides as before. `nanite validate` refuses other values; the fleet
+  example marks `anthropic-opus` and `anthropic-sonnet` adaptive. New `agent.ModelEntry` and
+  `EffortHint*` constants.
+
 ## 0.23.4
 
 - **Dependencies (D8)**: Substrate at the revision carrying hollis-labs/substrate#115

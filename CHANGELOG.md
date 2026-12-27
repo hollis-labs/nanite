@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **ACP steering.** `nanite acp` advertises `_meta.steering.supported` in the initialize result
+  and serves `_session/steering`: input sent during a turn joins it (`injected`) and goes to the
+  model with its next request; with no turn running the answer is `promptRequired`. Embedders
+  get `agent.Run.Inject`, `agent.ErrInputClosed`, the `agent.InputInjected` event and
+  `chatrunner.Injector`. Requires `libs/agent/acp` with the steering extension. See
+  [ACP steering](docs/acp.md#steering).
 - **`write_file` creates missing parent directories.** Writing `replies/x.md` into a workspace
   without `replies/` used to fail with `openat replies/.nanite-write-<id>: no such file or
   directory`; it now creates the directories, as Claude Code's and OpenCode's write tools do. They

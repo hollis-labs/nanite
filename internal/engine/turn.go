@@ -159,6 +159,8 @@ var errEmptySummary = errors.New("compaction summary is empty")
 
 func (e *Engine) execute(ctx context.Context, r *Run, info store.Conversation, input Input, state slots.Snapshot, prev map[string]string, hostTools []tools.Tool, hostSkills []skills.Skill, interrupted *store.InterruptedTurn) {
 	ctx, endSpan := events.TurnSpan(ctx)
+	// A cancelled turn takes no more input; what it had is stored at its end.
+	defer context.AfterFunc(ctx, r.sealInput)()
 	var result events.Result
 	// Every turn writes one trace record, however it ends: it is written here,
 	// after the guard, so a panic anywhere in the turn is recorded as failed
@@ -545,6 +547,11 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 			err = errors.Join(err, e.cfg.Store.MarkNoticesDelivered(context.WithoutCancel(ctx), info.ID, r.id, deliveredNoticeIDs(assembled.Report, pending)))
 		}
 	}
+	// Input injected after the turn's last model request (it stopped at a
+	// limit, failed or was cancelled) is still part of the conversation.
+	if left := r.closeInput(); len(left) > 0 {
+		err = errors.Join(err, x.storeInput(context.WithoutCancel(ctx), left))
+	}
 	record.Status = "completed"
 	record.StopReason = x.result.StopReason
 	record.Usage, _ = json.Marshal(x.result.Usage)
@@ -613,6 +620,28 @@ func (x *execution) halt(ctx context.Context, text string) error {
 	return nil
 }
 
+// storeInput stores input injected into the turn (Run.Inject) as one user
+// message, a text block per injection, and reports each as InputInjected.
+func (x *execution) storeInput(ctx context.Context, in []string) error {
+	if len(in) == 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	message := store.Message{ID: store.NewID(now), TurnID: x.run.id, Role: "user", CreatedAt: now}
+	for _, text := range in {
+		message.Blocks = append(message.Blocks, llmtypes.ContentBlock{Type: "text", Text: x.engine.scrub.Text(text)})
+	}
+	if err := x.append(message); err != nil {
+		return err
+	}
+	for _, b := range message.Blocks {
+		x.run.emit(ctx, func(meta events.EventMeta) events.Event {
+			return events.InputInjected{EventMeta: meta, MessageID: message.ID, Text: b.Text}
+		})
+	}
+	return nil
+}
+
 func (x *execution) message(role string, blocks []llmtypes.ContentBlock) error {
 	now := time.Now().UTC()
 	return x.append(store.Message{ID: store.NewID(now), TurnID: x.run.id, Role: role, Blocks: blocks, CreatedAt: now})
@@ -661,6 +690,9 @@ func (x *execution) generate(ctx context.Context) error {
 		}
 		if ctx.Err() != nil {
 			runErr = ctx.Err()
+			return attempt{}, runloop.Terminate
+		}
+		if runErr = x.storeInput(ctx, x.run.takeInput()); runErr != nil {
 			return attempt{}, runloop.Terminate
 		}
 		req := llmtypes.ChatRequest{Model: x.definition.Runtime.Model, MaxTokens: x.definition.Runtime.MaxOutputTokens,
@@ -726,6 +758,11 @@ func (x *execution) generate(ctx context.Context) error {
 				return runloop.Terminate
 			}
 			if more {
+				return runloop.Continue
+			}
+			if x.depth == 0 && !x.run.endInput() {
+				// Input arrived while the model answered: it gets another
+				// request rather than waiting for the next turn.
 				return runloop.Continue
 			}
 			return runloop.Finish

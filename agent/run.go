@@ -46,6 +46,14 @@ type SlotsAssembled = events.SlotsAssembled
 // TextDelta carries the next fragment of visible assistant text.
 type TextDelta = events.TextDelta
 
+// InputInjected reports input added to the running turn with Run.Inject,
+// once the turn has stored it as a user message for its next model request.
+type InputInjected = events.InputInjected
+
+// ErrInputClosed is Run.Inject's error once the turn takes no more input: it
+// is ending, has ended or was cancelled. Send the input as a new turn.
+var ErrInputClosed = engine.ErrInputClosed
+
 // Thinking carries a completed reasoning fragment when the provider exposes one.
 type Thinking = events.Thinking
 

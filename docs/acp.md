@@ -67,7 +67,8 @@ Nanite's events become chatstream events there, and this table says what goes on
 | `RunFinished` (`run.finish`) | the prompt's `stopReason`: `end_turn`; `max_tokens` (length or context window); `max_turn_requests` (step limit); `refusal` |
 | cancelled (`run.abort`) | `stopReason: cancelled` |
 | `RunFailed` (`run.error`) | a JSON-RPC error for session/prompt |
-| slots, usage, steering, notices and other activities | not sent (ACP v1 has no update for them) |
+| `InputInjected` (activity `nanite.input`): steering input the turn took | `user_message_chunk` with the input |
+| slots, usage, steering reflexes, notices and other activities | not sent (ACP v1 has no update for them) |
 
 Tool kinds: `read_file` and `list_dir` are `read`; `write_file` and `edit_file` `edit`; `bash`
 `execute`; `search_files`, `find_files` and `search_history` `search`; others `other`.
@@ -75,7 +76,44 @@ Tool kinds: `read_file` and `list_dir` are `read`; `write_file` and `edit_file` 
 The prompt's `text` blocks are the user's message, and each `resource_link` adds a line with its
 name and URI. Other content is ignored: no prompt capability beyond the baseline is advertised.
 
-`session/cancel` cancels the turn. A prompt sent during a turn waits for it.
+`session/cancel` cancels the turn. A prompt sent during a turn waits for it; to add to the
+running turn instead, steer it.
+
+## Steering
+
+Nanite takes input in the middle of a turn, as Tether sends it to claude-agent-acp and codex-acp.
+The initialize result advertises it at its top level (not under `agentCapabilities._meta`):
+
+```json
+{"protocolVersion": 1, "agentCapabilities": {...}, "_meta": {"steering": {"supported": true}}}
+```
+
+The client sends the request `_session/steering`:
+
+```json
+{"sessionId": "...", "prompt": [{"type": "text", "text": "Also check the tests."}],
+ "_meta": {"steering": {"idleBehavior": "promptRequired"}}}
+```
+
+| Session | Answer |
+| --- | --- |
+| a turn is running and takes the input | `{"outcome": "injected"}` |
+| no turn is running, or the turn is ending or cancelled | `{"outcome": "promptRequired"}`: send it as `session/prompt` |
+| unknown session | error `-32002` |
+| no text in `prompt` | error `-32602` |
+
+Injected input (the prompt's text, with a line per `resource_link`, as for session/prompt) is
+stored in the transcript as a user message and sent with the turn's next model request: after the
+tool results of the current step, or, when the model was giving its final answer, as one more
+request in the same turn. Several injections before one request are one message with a text
+block each. The turn reports each with one `user_message_chunk`, and session/load (and resume
+with replay) show it once, in its place. Input the turn accepted but could not give the model,
+because the turn stopped at a step or budget limit, failed or was cancelled, is still stored at
+the end of the turn, so the next prompt sees it. After `session/cancel` the turn answers
+`promptRequired`. A steer racing a cancel gets one of the two answers, never both.
+
+Embedded hosts use the same mechanism: `agent.Run.Inject` (or the `chatrunner.Injector` that
+`Runner.Start`'s run implements) and the `InputInjected` event.
 
 ## Permissions
 

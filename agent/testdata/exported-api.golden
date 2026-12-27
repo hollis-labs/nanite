@@ -152,6 +152,7 @@ type Dispatched = github.com/hollis-labs/nanite/internal/events.Dispatched struc
 var ErrAuthRequestGone error
 var ErrBusy error
 var ErrDailyBudget error
+var ErrInputClosed error
 var ErrIntegrity error
 var ErrNoConversation error
 var ErrNoInterrupted error
@@ -213,6 +214,10 @@ type Input = github.com/hollis-labs/nanite/internal/engine.Input struct
   field Source string
   field Situation *github.com/hollis-labs/libs/agent/steer.Situation
   field Steer *github.com/hollis-labs/nanite/internal/engine.PreparedSteer
+type InputInjected = github.com/hollis-labs/nanite/internal/events.InputInjected struct
+  field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
+  field MessageID string
+  field Text string
 type IntegrityCode = github.com/hollis-labs/nanite/internal/integrity.Code string
 type IntegrityError = github.com/hollis-labs/nanite/internal/engine.IntegrityError struct
   field Conversation string
@@ -433,6 +438,7 @@ type Run = github.com/hollis-labs/nanite/internal/engine.Run struct
   (*Run) Cancel()
   (*Run) Events() <-chan github.com/hollis-labs/nanite/internal/events.Event
   (*Run) ID() string
+  (*Run) Inject(text string) error
   (*Run) Wait() (github.com/hollis-labs/nanite/internal/events.Result, error)
 type RunFailed = github.com/hollis-labs/nanite/internal/events.RunFailed struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta

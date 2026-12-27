@@ -47,6 +47,8 @@ github.com/hashicorp/golang-lru/v2 v2.0.7 h1:a+bsQ5rvGLjzHuww6tVxozPZFVghXaHOwFs
 github.com/hashicorp/golang-lru/v2 v2.0.7/go.mod h1:QeFd9opnmA6QUJc5vARoKUSoFhyfM2/ZepoAG6RGpeM=
 github.com/hollis-labs/libs/agent/acp v0.1.0 h1:B0H55vOWOEpeMFZHpJrkUL2ucwNgX6wnq8xLTGVj3mA=
 github.com/hollis-labs/libs/agent/acp v0.1.0/go.mod h1:dm3TFhcccuGst5QEgtugAyBK1gw7GKrLNo/Bnzf1jsQ=
+github.com/hollis-labs/libs/agent/acp v0.1.1-0.20261227151135-f599678182cd h1:6Wv1dk7mbnEzMaj1+tCBXwEehRt94nTJRKzOq8kICjg=
+github.com/hollis-labs/libs/agent/acp v0.1.1-0.20261227151135-f599678182cd/go.mod h1:dm3TFhcccuGst5QEgtugAyBK1gw7GKrLNo/Bnzf1jsQ=
 github.com/hollis-labs/libs/agent/agentdir v0.7.0 h1:78diQ02kcOPYdL7UU9i77A21JXh4HYxySCt8OvdjvHc=
 github.com/hollis-labs/libs/agent/agentdir v0.7.0/go.mod h1:MCikgc+Fc49QRuVXXA/QbPNEKNCOV2a7JoEJAgcHbRs=
 github.com/hollis-labs/libs/agent/chat v0.4.0 h1:zijzXskl86S6xjBYUFnU52QJ4PvUZZIJISe2nZElO70=

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
+	"github.com/hollis-labs/libs/llm/core/llmcontracts"
 	"github.com/hollis-labs/libs/llm/core/llmtypes"
 	"github.com/hollis-labs/nanite/chatrunner"
 	"github.com/hollis-labs/nanite/internal/provider/fake"
@@ -50,6 +51,7 @@ func (echoModel) Capabilities() llmtypes.ProviderCapabilities {
 type testHost struct {
 	dir   string
 	opens atomic.Int32
+	model llmcontracts.Provider // echoModel when nil
 }
 
 func newTestHost(t testing.TB, root string) *testHost {
@@ -74,7 +76,11 @@ func (h *testHost) Open(ctx context.Context, id, cwd string, _ []acp.MCPServer, 
 	}
 	h.opens.Add(1)
 	var o chatrunner.Options
-	o.Agent.Dir, o.Agent.WorkDir, o.Agent.Provider, o.Agent.GlobalSkillsDir = h.dir, cwd, echoModel{}, "-"
+	var model llmcontracts.Provider = echoModel{}
+	if h.model != nil {
+		model = h.model
+	}
+	o.Agent.Dir, o.Agent.WorkDir, o.Agent.Provider, o.Agent.GlobalSkillsDir = h.dir, cwd, model, "-"
 	return chatrunner.Open(ctx, o)
 }
 
@@ -87,6 +93,20 @@ func counter() func() string {
 // waits for a to release its state.
 func serve(t *testing.T, a *Agent, c *client) (conn *acp.ClientConn, stop func()) {
 	t.Helper()
+	conn, stop, _ = serveOpts(t, a, c, acp.ConnOptions{})
+	return conn, stop
+}
+
+// serveWith is serve with the client's ConnOptions, returning the
+// initialize answer.
+func serveWith(t *testing.T, a *Agent, c *client, opts acp.ConnOptions) (*acp.ClientConn, acp.InitializeResponse) {
+	t.Helper()
+	conn, _, init := serveOpts(t, a, c, opts)
+	return conn, init
+}
+
+func serveOpts(t *testing.T, a *Agent, c *client, opts acp.ConnOptions) (conn *acp.ClientConn, stop func(), init acp.InitializeResponse) {
+	t.Helper()
 	toAgent, fromClient := io.Pipe()
 	toClient, fromAgent := io.Pipe()
 	done := make(chan struct{})
@@ -95,17 +115,18 @@ func serve(t *testing.T, a *Agent, c *client) (conn *acp.ClientConn, stop func()
 		_ = acp.NewServer(a, Options("test")).Serve(context.Background(), acp.NewStdioTransport(toAgent, fromAgent))
 		_ = a.Close()
 	}()
-	conn = acp.NewClientConn(acp.NewStdioTransport(toClient, fromClient), c, acp.ConnOptions{})
+	conn = acp.NewClientConn(acp.NewStdioTransport(toClient, fromClient), c, opts)
 	stop = func() {
 		_ = conn.Close()
 		_ = fromClient.Close()
 		<-done
 	}
 	t.Cleanup(stop)
-	if _, err := conn.Initialize(t.Context(), acp.InitializeRequest{}); err != nil {
+	init, err := conn.Initialize(t.Context(), acp.InitializeRequest{})
+	if err != nil {
 		t.Fatal(err)
 	}
-	return conn, stop
+	return conn, stop, init
 }
 
 func say(t *testing.T, conn *acp.ClientConn, id, text string) {

@@ -19,6 +19,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,7 +48,7 @@ type Host interface {
 }
 
 // Agent is the acp.Agent. It also serves session/load, session/resume (with
-// replay) and session/close.
+// replay), session/close and steering (_session/steering).
 type Agent struct {
 	host  Host
 	newID func() string // the session ids; tests replace store.NewID
@@ -63,6 +65,50 @@ type session struct {
 	servers      []acp.MCPServer
 	runner       *chatrunner.Runner // nil when another session holds its key
 	busy         bool               // a turn or a replay is using runner
+	turn         *turn              // the running turn, nil between turns
+}
+
+// turn is a running prompt, for steering: input that arrives before its run
+// has started is held and given to the run when it starts.
+type turn struct {
+	mu   sync.Mutex
+	run  chatrunner.Injector
+	held []string
+	done bool
+}
+
+// inject gives text to the turn and reports whether it took it.
+func (t *turn) inject(text string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch {
+	case t.done:
+		return false
+	case t.run == nil:
+		t.held = append(t.held, text)
+		return true
+	}
+	return t.run.Inject(text) == nil
+}
+
+// start gives the turn its run and the run what was held. The run has not
+// asked the model anything yet, so it takes all of it.
+func (t *turn) start(run chatrunner.Injector) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.run = run
+	var errs []error
+	for _, text := range t.held {
+		errs = append(errs, run.Inject(text))
+	}
+	t.held = nil
+	return errors.Join(errs...)
+}
+
+func (t *turn) end() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.done = true
 }
 
 var (
@@ -70,6 +116,7 @@ var (
 	_ acp.SessionLoader  = (*Agent)(nil)
 	_ acp.SessionResumer = (*Agent)(nil)
 	_ acp.SessionCloser  = (*Agent)(nil)
+	_ acp.Steerer        = (*Agent)(nil)
 )
 
 // New returns an Agent over host.
@@ -292,17 +339,57 @@ func (a *Agent) Prompt(ctx context.Context, as *acp.Session, req acp.PromptReque
 		return acp.PromptResponse{}, err
 	}
 	defer release()
+	t := &turn{}
 	a.mu.Lock()
 	a.runs++
 	runID := fmt.Sprintf("acp-%s-%d", s.id, a.runs)
+	s.turn = t
 	a.mu.Unlock()
+	defer func() {
+		t.end()
+		a.mu.Lock()
+		if s.turn == t {
+			s.turn = nil
+		}
+		a.mu.Unlock()
+	}()
 	// The run is cancelled with Cancel, so that it ends with its own
 	// terminal event; Server answers "cancelled" whatever this returns.
 	run, err := r.Start(context.WithoutCancel(ctx), chat.Turn{ConversationID: s.id, RunID: runID, Text: promptText(req.Prompt)})
 	if err != nil {
 		return acp.PromptResponse{}, err
 	}
+	if in, ok := run.(chatrunner.Injector); ok {
+		if err := t.start(in); err != nil {
+			// The run ended before it could take what was held.
+			slog.Warn("acpagent: steering input held for the turn was not taken", "session", s.id, "error", err.Error())
+		}
+	} else {
+		t.end()
+	}
 	stop := context.AfterFunc(ctx, run.Cancel)
 	defer stop()
 	return newEncoder(as, run).turn(ctx)
+}
+
+// Steer implements acp.Steerer: the input joins the session's running turn,
+// which sends it with its next model request (chatrunner.Injector). Server
+// calls it only while a prompt runs; a turn that is ending answers
+// promptRequired, so the client sends the input as a prompt.
+func (a *Agent) Steer(_ context.Context, as *acp.Session, req acp.SteeringRequest) (acp.SteeringResponse, error) {
+	text := promptText(req.Prompt)
+	if strings.TrimSpace(text) == "" {
+		return acp.SteeringResponse{}, acp.ErrInvalidParams("the steering prompt has no text")
+	}
+	s, err := a.session(as.ID())
+	if err != nil {
+		return acp.SteeringResponse{}, err
+	}
+	a.mu.Lock()
+	t := s.turn
+	a.mu.Unlock()
+	if t == nil || !t.inject(text) {
+		return acp.SteeringResponse{Outcome: acp.SteeringPromptRequired}, nil
+	}
+	return acp.SteeringResponse{Outcome: acp.SteeringInjected}, nil
 }

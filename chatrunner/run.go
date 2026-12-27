@@ -43,6 +43,10 @@ const (
 	// slots, why, fired, halted, and suggestions the person may accept
 	// (each: facet, label, p). Reflex actions for the host are not sent.
 	ActivitySteer = "nanite.steer"
+	// ActivityInput reports input added to the running turn with Inject,
+	// once the turn has stored it for its next model request. Value:
+	// message_id and text.
+	ActivityInput = "nanite.input"
 )
 
 // CodeTurnFailed is the run.error code of a turn Nanite could not finish.
@@ -114,6 +118,27 @@ func (x *run) Cancel() {
 	x.canceled = true
 	x.mu.Unlock()
 	x.stop()
+}
+
+// Injector is what the chat.Run that Runner.Start returns adds: Inject.
+type Injector interface {
+	Inject(text string) error
+}
+
+var _ Injector = (*run)(nil)
+
+// Inject adds text to the running turn (agent.Run.Inject): the turn's next
+// model request carries it, and the run reports it as an ActivityInput
+// activity. It returns agent.ErrInputClosed once the turn takes no more
+// input; send the text as a new turn then.
+func (x *run) Inject(text string) error {
+	x.mu.Lock()
+	canceled := x.canceled
+	x.mu.Unlock()
+	if canceled || x.finishing.Load() {
+		return agent.ErrInputClosed
+	}
+	return x.inner.Inject(text)
 }
 
 // Answer resolves an approval this run asked for.
@@ -449,6 +474,12 @@ func (x *run) translate(ev agent.Event) []chatstream.Event {
 
 	case agent.NoticePosted:
 		return []chatstream.Event{noticeActivity(e)}
+
+	case agent.InputInjected:
+		// What the model says next answers the input: a new step.
+		out = x.closePart(out)
+		x.results = true
+		return append(out, activity(ActivityInput, map[string]any{"message_id": e.MessageID, "text": e.Text}))
 
 	case agent.Steered:
 		if e.Event != "" {

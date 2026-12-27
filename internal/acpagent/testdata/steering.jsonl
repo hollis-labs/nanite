@@ -1,0 +1,21 @@
+client->agent {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"protocolVersion":1}}
+agent->client {"id":1,"jsonrpc":"2.0","result":{"_meta":{"steering":{"supported":true}},"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true,"sse":true},"promptCapabilities":{},"sessionCapabilities":{"close":{},"resume":{"_meta":{"com.github.hollis-labs.acp/replay":{"cursors":["start"]}}}}},"agentInfo":{"name":"nanite","title":"Nanite","version":"test"},"authMethods":[],"protocolVersion":1}}
+client->agent {"id":2,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"\u003ccwd\u003e","mcpServers":[]}}
+agent->client {"id":2,"jsonrpc":"2.0","result":{"sessionId":"s1"}}
+client->agent {"id":3,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Look around the project.","type":"text"}],"sessionId":"s1"}}
+client->agent {"id":4,"jsonrpc":"2.0","method":"_session/steering","params":{"_meta":{"steering":{"idleBehavior":"promptRequired"}},"prompt":[{"text":"Also tell me about the tests.","type":"text"}],"sessionId":"s1"}}
+agent->client {"id":4,"jsonrpc":"2.0","result":{"outcome":"injected"}}
+agent->client {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"kind":"read","rawInput":{"path":"."},"sessionUpdate":"tool_call","status":"pending","title":"list_dir","toolCallId":"call-1"}}}
+agent->client {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"content":[{"content":{"text":"tool unavailable: list_dir","type":"text"},"type":"content"}],"rawOutput":{"is_error":true,"text":"tool unavailable: list_dir"},"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"call-1"}}}
+agent->client {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"content":{"text":"Also tell me about the tests.","type":"text"},"sessionUpdate":"user_message_chunk"}}}
+agent->client {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"content":{"text":"Done. Last thing you said: Also tell me about the tests.","type":"text"},"sessionUpdate":"agent_message_chunk"}}}
+agent->client {"id":3,"jsonrpc":"2.0","result":{"stopReason":"end_turn"}}
+client->agent {"id":5,"jsonrpc":"2.0","method":"_session/steering","params":{"_meta":{"steering":{"idleBehavior":"promptRequired"}},"prompt":[{"text":"one more","type":"text"}],"sessionId":"s1"}}
+agent->client {"id":5,"jsonrpc":"2.0","result":{"outcome":"promptRequired"}}
+client->agent {"id":6,"jsonrpc":"2.0","method":"session/load","params":{"cwd":"\u003ccwd\u003e","mcpServers":[],"sessionId":"s1"}}
+agent->client {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"content":{"text":"Look around the project.","type":"text"},"sessionUpdate":"user_message_chunk"}}}
+agent->client {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"kind":"read","rawInput":{"path":"."},"sessionUpdate":"tool_call","status":"pending","title":"list_dir","toolCallId":"call-1"}}}
+agent->client {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"content":[{"content":{"text":"tool unavailable: list_dir","type":"text"},"type":"content"}],"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"call-1"}}}
+agent->client {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"content":{"text":"Also tell me about the tests.","type":"text"},"sessionUpdate":"user_message_chunk"}}}
+agent->client {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"content":{"text":"Done. Last thing you said: Also tell me about the tests.","type":"text"},"sessionUpdate":"agent_message_chunk"}}}
+agent->client {"id":6,"jsonrpc":"2.0","result":{}}

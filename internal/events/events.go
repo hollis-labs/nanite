@@ -84,6 +84,15 @@ type TextDelta struct {
 	Text string
 }
 
+// InputInjected reports input the host added to the running turn
+// (Run.Inject): the turn stored it as a user message, which the next model
+// request carries. Text is that message's text, scrubbed.
+type InputInjected struct {
+	EventMeta
+	MessageID string
+	Text      string
+}
+
 // Thinking contains newly generated reasoning text.
 type Thinking struct {
 	EventMeta

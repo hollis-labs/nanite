@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.23.4
+
+- **Dependencies (D8)**: Substrate at the revision carrying hollis-labs/substrate#115
+  (`libs/agent/acp` v0.2.0 in the BOM) and `libs/agent/chat` v0.4.1, which keeps a steer the turn
+  took in its run's stream. `project.yaml` matches `go.mod`, and `substrate pins check --app .`
+  passes again (skipped from 0.23.0 to 0.23.3). A steer that arrives as its turn ends is either
+  injected and shown exactly once live and in replay, or answered `promptRequired`
+  (`TestSteeringNearTurnEnd`).
+
 ## 0.23.3
 
 - **Skipped skills are said at session/new** (G8). The fleet's `-32603 skills in …/.claude/skills`

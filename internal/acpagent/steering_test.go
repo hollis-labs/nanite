@@ -458,3 +458,79 @@ func TestSteeringDuringAdmissionIsPromptRequired(t *testing.T) {
 		t.Errorf("replayed user messages %q, want the resent prompt once", got)
 	}
 }
+
+// A steer that arrives just as its turn ends is either injected, and then
+// shown exactly once in the live stream and in replay, or answered
+// promptRequired and shown nowhere; it is never acknowledged and lost (D8,
+// with agent/chat v0.4.1 keeping a taken steer in the stream). Many rounds
+// vary where in the turn's end it lands.
+func TestSteeringNearTurnEnd(t *testing.T) {
+	outcomes := map[string]int{}
+	for i := 0; i < 30; i++ {
+		started, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		model := echoScript()
+		model.before = func(int) {
+			once.Do(func() {
+				close(started)
+				<-release
+			})
+		}
+		a, _ := steeringAgent(t, model)
+		c := &client{}
+		conn, _, _ := recordedConn(t, a, c)
+		cwd := t.TempDir()
+		sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: cwd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		const steerText = "near the end"
+		done := make(chan error, 1)
+		go func() {
+			_, err := conn.Prompt(t.Context(), acp.PromptRequest{SessionID: sess.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock("quick")}})
+			done <- err
+		}()
+		// The model is answering: release its final answer and steer at
+		// once, a little later each round, so the steer lands around the
+		// turn's end.
+		<-started
+		close(release)
+		time.Sleep(time.Duration(i) * 400 * time.Microsecond)
+		steer, err := conn.Steer(t.Context(), sess.SessionID, []acp.ContentBlock{acp.TextBlock(steerText)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		outcomes[steer.Outcome]++
+		count := func() int {
+			n := 0
+			for _, u := range userChunks(c) {
+				if u == steerText {
+					n++
+				}
+			}
+			return n
+		}
+		live := count()
+		c.mu.Lock()
+		c.updates = nil
+		c.mu.Unlock()
+		if _, err := conn.LoadSession(t.Context(), acp.LoadSessionRequest{SessionID: sess.SessionID, Cwd: cwd}); err != nil {
+			t.Fatal(err)
+		}
+		replayed := count()
+		switch steer.Outcome {
+		case acp.SteeringInjected:
+			if live != 1 || replayed != 1 {
+				t.Fatalf("round %d: injected steer shown %d times live and %d in replay, want 1 and 1", i, live, replayed)
+			}
+		case acp.SteeringPromptRequired:
+			if live != 0 || replayed != 0 {
+				t.Fatalf("round %d: promptRequired steer shown %d live, %d replay", i, live, replayed)
+			}
+		}
+	}
+	t.Logf("outcomes over 30 rounds: %v", outcomes)
+}

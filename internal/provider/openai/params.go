@@ -56,8 +56,12 @@ func buildChatParams(req llmtypes.ChatRequest) (sdk.ChatCompletionNewParams, err
 	if tools := translateTools(req.Tools); len(tools) > 0 {
 		params.Tools = tools
 		// Keep the existing non-reasoning Chat Completions path only on
-		// models that actually accept none. Other reasoning turns use Responses.
-		if modelSupportsReasoningNone(req.Model) {
+		// models that actually accept none. Other reasoning turns use
+		// Responses. The explicit none is sent only where the model's own
+		// default would reason and so break the tools (GPT-5.5 and later);
+		// a model that defaults to none (GPT-5.1 to 5.4) gets nothing, as
+		// effort default sends nothing (review 34235).
+		if modelSupportsReasoningNone(req.Model) && !modelDefaultsToReasoningNone(req.Model) {
 			params.ReasoningEffort = shared.ReasoningEffortNone
 		}
 	}

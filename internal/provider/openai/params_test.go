@@ -35,6 +35,23 @@ func TestBuildChatParams_ReasoningEffortOnlyForReasoningModelsWithTools(t *testi
 			why:  "the model reasons by default and tools would 400 without this",
 		},
 		{
+			name: "gpt-5.5 with tools is disabled",
+			req:  toolReq("gpt-5.5"),
+			want: "none",
+			why:  "gpt-5.5 defaults to medium reasoning, which Chat Completions refuses with tools",
+		},
+		{
+			name: "gpt-5.1 with tools sends nothing",
+			req:  toolReq("gpt-5.1"),
+			want: "",
+			why:  "gpt-5.1 already defaults to no reasoning; effort default sends nothing",
+		},
+		{
+			name: "gpt-5.4 with tools sends nothing",
+			req:  toolReq("gpt-5.4-mini"),
+			want: "",
+		},
+		{
 			name: "Astra is never sent unsupported none",
 			req:  toolReq("gpt-6-astra"),
 			want: "",

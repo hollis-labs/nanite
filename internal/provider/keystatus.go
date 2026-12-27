@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
+	"path/filepath"
+	"strings"
 
 	"github.com/hollis-labs/libs/security/secrets"
 )
@@ -72,10 +75,13 @@ func ResolveKey(ctx context.Context, provider string, gateway Gateway, resolver 
 type Has func(ctx context.Context, ref string) (found, checked bool, err error)
 
 // KeyRefPresent reports whether a key reference names something present,
-// without reading a secret: a file:// path that exists as a regular file
-// (by stat; a file it cannot read still counts), an env:// variable that is
-// set. Any other scheme (keychain, op, helper) is not looked at and counts as
-// absent. It is the probe for offering models, which must never read keys.
+// without reading a secret: a file:// reference whose file exists as a
+// regular file (by stat; a file it cannot read still counts), resolved as the
+// secrets file backend resolves it (an absolute path; ~ through the user
+// database; any other remainder an entry of the managed file store under
+// secrets.StateDir), and an env:// variable that is set. Any other scheme
+// (keychain, op, helper) is not looked at and counts as absent. It is the
+// probe for offering models, which must never read keys.
 func KeyRefPresent(_ context.Context, ref string) (found, checked bool, err error) {
 	r, err := secrets.ParseRef(ref)
 	if err != nil {
@@ -83,16 +89,57 @@ func KeyRefPresent(_ context.Context, ref string) (found, checked bool, err erro
 	}
 	switch r.Scheme {
 	case "file":
-		if len(r.Path) != 1 {
+		path, ok := fileKeyPath(r)
+		if !ok {
 			return false, true, nil
 		}
-		info, err := os.Stat(r.Path[0])
+		info, err := os.Stat(path)
 		return err == nil && info.Mode().IsRegular(), true, nil
 	case "env":
 		v, ok := os.LookupEnv(r.Key())
 		return ok && v != "", true, nil
 	}
 	return false, true, nil
+}
+
+// fileKeyPath is where the secrets file backend looks for a file://
+// reference: the same rules (secrets/backend_file.go Resolve, managedPath),
+// without opening anything.
+func fileKeyPath(r secrets.Ref) (string, bool) {
+	if len(r.Path) != 1 || r.Path[0] == "" {
+		return "", false
+	}
+	p := r.Path[0]
+	switch {
+	case strings.HasPrefix(p, "/"):
+		return p, true
+	case p == "~" || strings.HasPrefix(p, "~/"):
+		home := ""
+		if u, err := user.Current(); err == nil && u.HomeDir != "" {
+			home = u.HomeDir
+		} else if h, err := os.UserHomeDir(); err == nil {
+			home = h
+		}
+		if home == "" {
+			return "", false
+		}
+		return home + strings.TrimPrefix(p, "~"), true
+	}
+	// The managed store: file://<namespace>/<key>[/...], plain segments.
+	segs := strings.Split(p, "/")
+	if len(segs) < 2 {
+		return "", false
+	}
+	for _, s := range segs {
+		if s == "" || strings.HasPrefix(s, ".") || strings.ContainsAny(s, "\\") {
+			return "", false
+		}
+	}
+	root, err := secrets.StateDir()
+	if err != nil {
+		return "", false
+	}
+	return filepath.Join(append([]string{root}, segs...)...), true
 }
 
 // KeyStatusFor is ResolveKey's lookup without reading the key: the same references in the same

@@ -406,8 +406,13 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	}
 	for _, sk := range def.SkippedSkills {
 		// A skill that does not load never fails the turn: it is left out
-		// and said so (and logged, to standard error).
+		// and said so, logged to standard error and recorded in the event
+		// log (review 34234).
 		warnings = append(warnings, fmt.Sprintf("Skill %s did not load and is not offered: %s", sk.File, sk.Reason))
+		file, reason := e.scrub.Text(sk.File), e.scrub.Text(sk.Reason)
+		r.emit(ctx, func(meta events.EventMeta) events.Event {
+			return events.SkillSkipped{EventMeta: meta, File: file, Reason: reason}
+		})
 	}
 	for i, warning := range warnings {
 		warnings[i] = e.scrub.Text(warning)

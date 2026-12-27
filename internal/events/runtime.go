@@ -88,6 +88,8 @@ func (r *Runtime) Observe(ctx context.Context, conversation, turn string, event 
 			emit(runtimeevents.KindAgentDelta, map[string]any{"phase": "base_prompt", "source": e.BasePrompt.Source,
 				"digest": e.BasePrompt.Digest, "tokens": e.BasePrompt.Tokens})
 		}
+	case SkillSkipped:
+		emit(runtimeevents.KindAgentDelta, map[string]any{"phase": "skill_skipped", "file": e.File, "reason": e.Reason})
 	case TextDelta:
 		emit(runtimeevents.KindAgentDelta, map[string]any{"text": e.Text})
 	case Thinking:

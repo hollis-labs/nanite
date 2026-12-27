@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hollis-labs/libs/security/secrets"
 	"github.com/hollis-labs/libs/security/secrets/secretstest"
 )
 
@@ -181,4 +182,65 @@ func TestNamedKeyHelp(t *testing.T) {
 	if strings.Contains(help, "NANITE_GATEWAY_KEY_REF") || !strings.Contains(help, "NANITE_PROVIDER_KEY_REF_STATION_CLAUDE") || !strings.Contains(help, "key_ref") {
 		t.Errorf("named help %q", help)
 	}
+}
+
+// Userinfo is never shown, for any scheme, file:// included, where the
+// parser keeps the whole remainder as the path (review 34231).
+func TestDisplayKeyRefStripsUserinfoEveryScheme(t *testing.T) {
+	const marker = "SYNTH-USERINFO-MARKER"
+	userinfo := "someone" + ":" + marker + "@" // built here, not a literal credential URL
+	for _, tc := range []struct{ ref, want string }{
+		{"file://" + userinfo + "/srv/seat/k.key", "file:///srv/seat/k.key"},
+		{"file://" + userinfo + "fleet/gateway", "file://fleet/gateway"},
+		{"op://" + userinfo + "Fleet/gateway/item", "op://Fleet/gateway/item"},
+		{"keychain://" + userinfo + "nanite/provider/x", "keychain://nanite/provider/x"},
+		{"keyring://" + userinfo + "nanite/provider/x", "keyring://nanite/provider/x"},
+		{"env://" + userinfo + "SEAT_KEY_VARIABLE", "env://SEAT_KEY_VARIABLE"},
+		{"helper://" + userinfo + "vault/key", "helper://vault/key"},
+	} {
+		got := DisplayKeyRef(tc.ref)
+		if strings.Contains(got, marker) || got != tc.want {
+			t.Errorf("DisplayKeyRef(<%s with userinfo>) = %q, want %q", strings.SplitN(tc.want, ":", 2)[0], got, tc.want)
+		}
+	}
+}
+
+// The presence probe finds what the secrets file backend resolves: a
+// managed file-store entry and a home-relative path, not only absolute
+// paths, and still only by stat (review 34236).
+func TestKeyRefPresentMatchesTheResolver(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	entry := filepath.Join(state, "hollis", "secrets", "fleet", "gateway")
+	if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, []byte("fixture-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	managed := "file://fleet/gateway"
+	if _, err := secrets.New().Resolve(t.Context(), managed); err != nil {
+		t.Fatalf("the resolver does not find the managed entry: %v", err)
+	}
+	if found, _, _ := KeyRefPresent(t.Context(), managed); !found {
+		t.Error("the probe misses a managed file-store entry the resolver finds")
+	}
+	if found, _, _ := KeyRefPresent(t.Context(), "file://fleet/missing"); found {
+		t.Error("a missing managed entry counts as present")
+	}
+	// Home-relative, by stat only (no file is written in the home).
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	entries, _ := os.ReadDir(home)
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			if found, _, _ := KeyRefPresent(t.Context(), "file://~/"+e.Name()); !found {
+				t.Errorf("the probe misses ~/%s", e.Name())
+			}
+			return
+		}
+	}
+	t.Log("no regular file in the home directory to probe ~ with")
 }

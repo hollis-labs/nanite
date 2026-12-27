@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.23.2
+
+Review findings on 0.23.1 (Torque CW-20261227-0069, checklist 34238).
+
+- **No userinfo in a key reference, for any scheme** (34231, security). `file://` keeps its whole
+  remainder as a path, so userinfo there was still shown by `auth status` (text and `--json`);
+  it is now stripped from every scheme's reference and from resolver errors.
+- **Model offers find every file reference the resolver finds** (34236): home-relative (`~`) and
+  managed file-store references (`file://<namespace>/<key>`) count as present, still by stat only.
+- **Chat Completions sends `reasoning_effort: none` only to GPT-5.5 and later** (34235): those
+  default to medium reasoning, which the API refuses with tools. GPT-5.1 to 5.4 already default to
+  none and now get nothing at effort `default`.
+- **Skills**: a global skills directory that cannot be read (a symlink loop) is skipped instead of
+  failing `session/new` (34232); a `SKILL.md` that is not a regular file is skipped without being
+  opened, so a FIFO cannot block (34237); `nanite validate` reports skipped skills from every
+  workspace layer (`.agents`, `.claude`, `.nanite` of the cwd and its ancestors) (34233); and each
+  skipped skill is a `SkillSkipped` event in the event log (`agent.delta`, phase
+  `skill_skipped`) (34234).
+
+Known issues: a steer acknowledged as injected can be lost if the adapter process is killed
+(SIGKILL) before the turn's next model request; planned for 0.23.3 with the per-model effort
+hints. The libs `agentdir` tolerant listing is hollis-labs/libs#211.
+
 ## 0.23.1
 
 Review findings on 0.23.0 (Torque CW-20261227-0069).
@@ -31,7 +54,7 @@ Review findings on 0.23.0 (Torque CW-20261227-0069).
 - **Tests**: restart then resume with a real second process (`TestACPRestartThenResume`).
 
 Known issues: a steer acknowledged as injected can be lost if the adapter process is killed
-(SIGKILL) before the turn's next model request; fixed in v0.23.2. `substrate pins check --app .`
+(SIGKILL) before the turn's next model request. `substrate pins check --app .`
 still reports `libs/agent/acp` v0.2.0 ahead of the pinned BOM (hollis-labs/substrate#115).
 
 ## 0.23.0

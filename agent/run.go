@@ -82,6 +82,10 @@ const (
 	EffortHigh   = engine.EffortHigh
 )
 
+// SkillSkipped reports a skill of a global or host skills directory that
+// could not be loaded; the turn runs without it.
+type SkillSkipped = events.SkillSkipped
+
 // Thinking carries a completed reasoning fragment when the provider exposes one.
 type Thinking = events.Thinking
 

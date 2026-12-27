@@ -490,6 +490,10 @@ type Skill = github.com/hollis-labs/nanite/internal/skills.Skill struct
 type SkillSet struct
   (*SkillSet) RemoveGroup(group string)
   (*SkillSet) SetGroup(group string, specs ...Skill) error
+type SkillSkipped = github.com/hollis-labs/nanite/internal/events.SkillSkipped struct
+  field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
+  field File string
+  field Reason string
 const SlotAgent github.com/hollis-labs/nanite/internal/slots.Name
 const SlotContext github.com/hollis-labs/nanite/internal/slots.Name
 const SlotConversation github.com/hollis-labs/nanite/internal/slots.Name

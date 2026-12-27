@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/hollis-labs/libs/agent/agentdir"
 	"gopkg.in/yaml.v3"
@@ -80,7 +81,16 @@ func listSkills(dir string) ([]agentdir.SkillRef, []SkippedSkill, error) {
 }
 
 func readSkillFile(file string) ([]byte, error) {
-	f, err := os.Open(file) // #nosec G304 -- a SKILL.md in a skills directory the host named.
+	// The type first, without opening: opening a FIFO or a device could
+	// block the session (review 34237).
+	li, err := os.Lstat(file)
+	if err != nil {
+		return nil, err
+	}
+	if !li.Mode().IsRegular() {
+		return nil, fmt.Errorf("SKILL.md is not a regular file")
+	}
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- a SKILL.md in a skills directory the host named.
 	if err != nil {
 		return nil, err
 	}

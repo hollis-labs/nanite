@@ -1,7 +1,6 @@
 package definition
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -88,7 +87,9 @@ func Load(dir, globalSkillsDir string) (Definition, error) {
 	if globalSkillsDir != "-" {
 		global, skipped, err := listSkills(globalSkillsDir)
 		if err != nil {
-			return Definition{}, fmt.Errorf("load global skills: %w", err)
+			// The directory itself cannot be read (a symlink loop, say): the
+			// session runs without it (review 34232).
+			skipped = append(skipped, SkippedSkill{File: globalSkillsDir, Reason: err.Error()})
 		}
 		out.SkippedSkills = append(out.SkippedSkills, skipped...)
 		for _, ref := range global {

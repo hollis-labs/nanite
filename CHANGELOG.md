@@ -2,7 +2,30 @@
 
 ## 0.23.7
 
-Review findings on 0.23.5 (D1; Torque CW-20261227-0069, 34269–34272).
+Torque CW-20261227-0069: the L1 release (34298, 34300) and the D1 review findings (34269–34272).
+
+- **Conversations steered with 0.23.0–0.23.5 can resume again** (K1). Those versions stored a steer
+  as a plain user message inside the running turn, which the integrity check reported as a second
+  person's message (`illegal_role_ordering`, unsafe), so resuming or the next prompt was refused.
+  Such a message (plain unnamed text, inside the running turn, after its first message, with no tool
+  call waiting for a result) is now accepted, as an Info finding `legacy_steer_accepted` naming its
+  line. Any other stray user message stays unsafe.
+- **A bad skill in the agent's own `skills/` no longer fails the session** (L1). `session/new` (and
+  every entry point that loads an agent directory) failed with `-32603 load agent: …` when the agent
+  home held one malformed `SKILL.md` (an unquoted `: ` in a description, say). Agent directories now
+  load with `agent/agentdir` v0.8.0's tolerant listing, as host skill directories already did: a
+  frontmatter strict YAML rejects is read leniently, an unreadable skill (or a `skills/` directory
+  that cannot be listed) is skipped and named on standard error, and `nanite validate` warns about
+  it. Host skill directories use the same listing (one implementation).
+- **A steer that failed to commit is never recovered** (D9a). When a steer's record reached the disk
+  but its index update failed, the agent answered `promptRequired` yet the record survived, so after
+  a crash it came back as a recovered steer beside the client's resend. A `nanite.input.void` record
+  now voids it before the answer.
+- **Resuming an interrupted turn folds its own pending steer** (D9b). `Conversation.Resume` skipped
+  a steer the interrupted turn had accepted; it is now stored and sent once.
+- **No crash points in release builds** (CH1). The crash-test hook is compiled only with
+  `-tags crashpoint`; `NANITE_TEST_CRASHPOINT` has no effect on any other build.
+- Dependencies: `agent/agentdir` v0.8.0; Substrate at hollis-labs/substrate#116 (the BOM with it).
 
 - **Effort hints match the wire** (J1, 34269). `adaptive` and `budget` are Anthropic thinking: on an
   `openai-chat`, `openai` or `openai-responses` provider (or one of its models) they are now refused

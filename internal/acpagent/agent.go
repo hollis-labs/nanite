@@ -48,7 +48,8 @@ type Host interface {
 }
 
 // Agent is the acp.Agent. It also serves session/load, session/resume (with
-// replay), session/close and steering (_session/steering).
+// replay), session/close, session/set_config_option (model and effort) and
+// steering (_session/steering).
 type Agent struct {
 	host  Host
 	newID func() string // the session ids; tests replace store.NewID
@@ -112,11 +113,12 @@ func (t *turn) end() {
 }
 
 var (
-	_ acp.Agent          = (*Agent)(nil)
-	_ acp.SessionLoader  = (*Agent)(nil)
-	_ acp.SessionResumer = (*Agent)(nil)
-	_ acp.SessionCloser  = (*Agent)(nil)
-	_ acp.Steerer        = (*Agent)(nil)
+	_ acp.Agent              = (*Agent)(nil)
+	_ acp.SessionLoader      = (*Agent)(nil)
+	_ acp.SessionResumer     = (*Agent)(nil)
+	_ acp.SessionCloser      = (*Agent)(nil)
+	_ acp.Steerer            = (*Agent)(nil)
+	_ acp.ConfigOptionSetter = (*Agent)(nil)
 )
 
 // New returns an Agent over host.
@@ -164,50 +166,58 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 		return acp.NewSessionResponse{}, err
 	}
 	defer release()
-	if _, err := r.Agent().EnsureConversation(ctx, r.ConversationOf(id)); err != nil {
+	c, err := r.Agent().EnsureConversation(ctx, r.ConversationOf(id))
+	if err != nil {
 		return acp.NewSessionResponse{}, err
 	}
-	return acp.NewSessionResponse{SessionID: id}, nil
+	st, err := stateOf(ctx, c)
+	if err != nil {
+		return acp.NewSessionResponse{}, err
+	}
+	return acp.NewSessionResponse{SessionID: id, ConfigOptions: st.config}, nil
 }
 
 // LoadSession implements acp.SessionLoader: the session's transcript is
 // replayed before the answer.
 func (a *Agent) LoadSession(ctx context.Context, as *acp.Session, req acp.LoadSessionRequest) (acp.LoadSessionResponse, error) {
-	return acp.LoadSessionResponse{}, a.reattach(ctx, as, req.SessionID, req.Cwd, req.MCPServers, true)
+	st, err := a.reattach(ctx, as, req.SessionID, req.Cwd, req.MCPServers, true)
+	return acp.LoadSessionResponse{ConfigOptions: st.config}, err
 }
 
 // ResumeSession implements acp.SessionResumer: the transcript is replayed only
 // when the client asked with replayFrom (the server passes it on only when
 // replay is advertised or the connection is v2).
 func (a *Agent) ResumeSession(ctx context.Context, as *acp.Session, req acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
-	return acp.ResumeSessionResponse{}, a.reattach(ctx, as, req.SessionID, req.Cwd, req.MCPServers, req.ReplayFrom != nil)
+	st, err := a.reattach(ctx, as, req.SessionID, req.Cwd, req.MCPServers, req.ReplayFrom != nil)
+	return acp.ResumeSessionResponse{ConfigOptions: st.config}, err
 }
 
-func (a *Agent) reattach(ctx context.Context, as *acp.Session, id, cwd string, servers []acp.MCPServer, replay bool) error {
+func (a *Agent) reattach(ctx context.Context, as *acp.Session, id, cwd string, servers []acp.MCPServer, replay bool) (sessionState, error) {
 	s, err := a.attach(ctx, id, cwd, servers, false)
 	if err != nil {
-		return err
+		return sessionState{}, err
 	}
 	r, release, err := a.acquire(ctx, s)
 	if err != nil {
-		return err
+		return sessionState{}, err
 	}
 	defer release()
 	c, err := r.Agent().Conversation(ctx, r.ConversationOf(id))
 	if errors.Is(err, store.ErrNoConversation) {
-		return acp.ErrUnknownSession(id)
+		return sessionState{}, acp.ErrUnknownSession(id)
 	}
 	if err != nil {
-		return err
+		return sessionState{}, err
 	}
-	if !replay {
-		return nil
+	st, err := stateOf(ctx, c)
+	if err != nil || !replay {
+		return st, err
 	}
 	history, err := c.History(ctx)
 	if err != nil {
-		return err
+		return sessionState{}, err
 	}
-	return replayHistory(ctx, as, history)
+	return st, replayHistory(ctx, as, history)
 }
 
 // CloseSession implements acp.SessionCloser: the session's runner is closed.

@@ -19,6 +19,7 @@ func (x *execution) initManifest(base events.BasePrompt, provider, model string,
 		SkillsLoaded: []string{}, SkillsFetched: []string{}, Tools: []string{}, Requests: []events.RequestEstimate{}}
 	// Keep the event detached from the host and profile snapshots. Both
 	// sources have already passed sampling validation.
+	m.Effort = x.effort
 	hints := x.engine.cfg.Sampling
 	if hints == nil {
 		hints = x.definition.Sampling

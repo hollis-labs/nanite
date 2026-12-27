@@ -46,7 +46,8 @@ func (c *Client) StreamChat(ctx context.Context, in llmtypes.ChatRequest) (<-cha
 		return nil, err
 	}
 	reasoningCfg := llmcontracts.ReasoningConfigFromContext(ctx)
-	interleavedThinking := c.interleavedThinking(reasoningCfg, model)
+	effort := adaptiveEffort(ctx, model)
+	interleavedThinking := effort == "" && c.interleavedThinking(reasoningCfg, model)
 	params := c.buildRequestParams(ctx, in, model, interleavedThinking, reasoningCfg)
 
 	// Marshal the params once so the rate-budget pre-flight estimate uses
@@ -122,7 +123,7 @@ func (c *Client) StreamChat(ctx context.Context, in llmtypes.ChatRequest) (<-cha
 	}
 
 	ch := make(chan llmtypes.StreamEvent, 64)
-	failure.Guard(c.panics).Go("anthropic stream", func() { c.runStream(ctx, stream, ch, interleavedThinking) }, nil)
+	failure.Guard(c.panics).Go("anthropic stream", func() { c.runStream(ctx, stream, ch, interleavedThinking || effort != "") }, nil)
 	return ch, nil
 }
 

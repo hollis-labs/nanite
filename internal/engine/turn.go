@@ -41,6 +41,8 @@ import (
 )
 
 type execution struct {
+	// effort is the reasoning effort of the turn's model requests.
+	effort          string
 	instructionDirs map[string]bool
 	hintMu          sync.Mutex
 	lastHint        time.Time
@@ -252,6 +254,19 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	if err != nil {
 		return events.Result{}, err
 	}
+	// A root conversation's own model choice (SetChoices) replaces the
+	// chat model, as the host's override does.
+	var chosen Choices
+	if info.ParentID == "" {
+		if chosen, err = e.chosen(ctx, info.ID); err != nil {
+			return events.Result{}, err
+		}
+		if chosen.Model != "" {
+			if err := (definition.Overrides{Model: chosen.Model}).Apply(&def); err != nil {
+				return events.Result{}, err
+			}
+		}
+	}
 	if e.cfg.MaxOutputTokens > 0 {
 		def.Runtime.MaxOutputTokens = e.cfg.MaxOutputTokens
 	}
@@ -428,6 +443,15 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		x.deadline = time.Now().Add(variant.Budgets.Wall)
 	}
 	x.shared = sharedBudget(ctx, depth, e.cfg.TurnTokenBudget)
+	// Effort is the root conversation's: its subtasks reason as it does.
+	x.effort = e.defaultEffort()
+	if depth == 0 {
+		if chosen.Effort != "" {
+			x.effort = chosen.Effort
+		}
+	} else if rootChoice, err := e.chosen(ctx, root.ID); err == nil && rootChoice.Effort != "" {
+		x.effort = rootChoice.Effort
+	}
 	tr.x = x
 	x.initManifest(base.info, tr.rec.Provider, tr.rec.Model, catalog, steerOut)
 	tr.rec.Slots, tr.rec.Trimmed = traceSlots(assembled, e.scrub.Text)
@@ -709,6 +733,12 @@ func (x *execution) generate(ctx context.Context) error {
 			return attempt{}, runloop.Terminate
 		}
 		x.recordRequest(ctx, "chat", req)
+		if x.effort != "" {
+			callCtx = sampling.WithEffort(callCtx, x.effort)
+			if cfg, ok := reasoning(x.effort, req.MaxTokens); ok {
+				callCtx = llmcontracts.WithReasoningConfig(callCtx, cfg)
+			}
+		}
 		stream, err := x.provider.StreamChat(callCtx, req)
 		if err != nil {
 			cancel()

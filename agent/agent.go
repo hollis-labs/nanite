@@ -99,6 +99,14 @@ type Options struct {
 	// Model, when set, replaces the authored chat model (host.yaml runtime.model and the chat
 	// selection in providers.yaml) for every turn.
 	Model string
+	// Models are offered as a conversation's model choice
+	// (Conversation.SetChoices) besides the models the agent names and the
+	// current models of a built-in provider.
+	Models []string
+	// Effort is the reasoning effort of conversations that have not chosen
+	// one (Conversation.SetChoices): EffortLow, EffortMedium or EffortHigh.
+	// Empty sends none, so the model reasons as it does by default.
+	Effort string
 	// Sampling overrides agent.md's sampling object for all turns and subtasks.
 	// A non-nil empty object restores provider defaults.
 	Sampling *Sampling
@@ -449,6 +457,9 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 			return nil, fmt.Errorf("nanite: AddDirs entry %q is not an existing absolute directory", d)
 		}
 	}
+	if !engine.ValidEffort(opts.Effort) {
+		return nil, fmt.Errorf("nanite: Effort %q is not low, medium or high", opts.Effort)
+	}
 	switch opts.PermissionMode {
 	case "", "default", "accept-edits", "plan", "yolo":
 	default:
@@ -598,7 +609,7 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 		DailyTokenBudget: opts.DailyTokenBudget, MaxOutputTokens: opts.MaxOutputTokens, MaxSteps: opts.MaxSteps,
 		DecisionID: opts.DecisionID, TraceSink: opts.TraceSink, TraceDir: traceDir, SubtaskResultCap: subtasks.resultCap, SubtaskLimit: lim.SubtaskLimit, SubtaskLimitMax: lim.SubtaskLimitMax, TurnTokenBudget: subtasks.turnBudget, IdleTimeout: lim.IdleTimeout,
 		BashTimeout: lim.BashTimeout, BashMaxTimeout: lim.BashMaxTimeout, MCP: mcpclient.Limits{CallTimeout: lim.MCPCallTimeout, ListTimeout: lim.MCPListTimeout, MaxResponseBytes: lim.MCPMaxResponseBytes}, CompactAt: rt.compactAt, CompactKeepTokens: rt.keepTokens, CompactionPrompt: rt.prompt, CompactionInputTokens: rt.inputTokens, Steering: opts.Steering,
-		Sampling: opts.Sampling, BasePrompt: opts.BasePrompt, BasePromptSource: opts.BasePromptSource,
+		Sampling: opts.Sampling, Models: slices.Clone(opts.Models), Effort: opts.Effort, BasePrompt: opts.BasePrompt, BasePromptSource: opts.BasePromptSource,
 		SlotBudgets: maps.Clone(opts.SlotBudgets), SlotPlacement: maps.Clone(opts.SlotPlacement), Hooks: hookSet, PostToolHintCap: lim.PostToolHintCap, PostToolHintCooldown: lim.PostToolHintCooldown,
 	})
 	if err != nil {

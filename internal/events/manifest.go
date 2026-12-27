@@ -14,13 +14,15 @@ type ContextManifest struct {
 	BasePromptDigest  string             `json:"base_prompt_digest"`
 	Provider          string             `json:"provider"`
 	Model             string             `json:"model"`
-	SkillsLoaded      []string           `json:"skills_loaded"`
-	SkillsFetched     []string           `json:"skills_fetched"`
-	Tools             []string           `json:"tools"`
-	ReflexesArmed     []string           `json:"reflexes_armed"`
-	ReflexesFired     []string           `json:"reflexes_fired"`
-	SignalNames       []string           `json:"signal_names"`
-	Requests          []RequestEstimate  `json:"requests"`
+	// Effort is the reasoning effort the turn ran with (low, medium, high).
+	Effort        string            `json:"effort,omitempty"`
+	SkillsLoaded  []string          `json:"skills_loaded"`
+	SkillsFetched []string          `json:"skills_fetched"`
+	Tools         []string          `json:"tools"`
+	ReflexesArmed []string          `json:"reflexes_armed"`
+	ReflexesFired []string          `json:"reflexes_fired"`
+	SignalNames   []string          `json:"signal_names"`
+	Requests      []RequestEstimate `json:"requests"`
 }
 
 // RequestEstimate counts system blocks, tool schemas and conversation once

@@ -53,9 +53,15 @@ var ErrBusy = errors.New("nanite: conversation is busy")
 var ErrNoInterrupted = errors.New("conversation has no interrupted turn")
 
 type Config struct {
-	PostToolHintCap           int
-	PostToolHintCooldown      time.Duration
-	Sampling                  *sampling.Settings
+	PostToolHintCap      int
+	PostToolHintCooldown time.Duration
+	Sampling             *sampling.Settings
+	// Models are offered as a conversation's model choice besides the ones
+	// the agent names (SetChoices).
+	Models []string
+	// Effort is the reasoning effort of conversations with no choice of
+	// their own: low, medium or high ("" sends none: the model's default).
+	Effort                    string
 	DecisionID                string
 	DailyTokenBudget          int
 	MaxOutputTokens, MaxSteps int

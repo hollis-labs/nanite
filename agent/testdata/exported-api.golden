@@ -66,6 +66,15 @@ const BuiltinSubtasks github.com/hollis-labs/nanite/internal/tools.BuiltinGroup
 const BuiltinTools github.com/hollis-labs/nanite/internal/tools.BuiltinGroup
 type Capabilities struct
   field ToolPolicy bool
+type ChoiceState = github.com/hollis-labs/nanite/internal/engine.ChoiceState struct
+  field Model string
+  field Models []string
+  field Effort string
+  field Efforts []string
+  field Chosen github.com/hollis-labs/nanite/internal/engine.Choices
+type Choices = github.com/hollis-labs/nanite/internal/engine.Choices struct
+  field Model string
+  field Effort string
 type Compacted = github.com/hollis-labs/nanite/internal/events.Compacted struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
   field Before int
@@ -89,6 +98,7 @@ type ContextManifest = github.com/hollis-labs/nanite/internal/events.ContextMani
   field BasePromptDigest string
   field Provider string
   field Model string
+  field Effort string
   field SkillsLoaded []string
   field SkillsFetched []string
   field Tools []string
@@ -102,6 +112,7 @@ type ContextRecorded = github.com/hollis-labs/nanite/internal/events.ContextReco
 type Conversation struct
   (*Conversation) AcceptSuggestion(ctx context.Context, suggestion SteerVerdict, view string) error
   (*Conversation) CheckIntegrity(ctx context.Context) (IntegrityReport, error)
+  (*Conversation) Choices(ctx context.Context) (ChoiceState, error)
   (*Conversation) Discard(ctx context.Context) error
   (*Conversation) Dispatch(ctx context.Context, starts []DispatchStart, policies ...*ToolPolicy) (*Run, error)
   (*Conversation) Fork(ctx context.Context, throughTurnID string) (*Conversation, error)
@@ -119,6 +130,7 @@ type Conversation struct
   (*Conversation) Resume(ctx context.Context) (*Run, error)
   (*Conversation) SearchHistory(ctx context.Context, query string, k int) ([]HistoryHit, error)
   (*Conversation) Send(ctx context.Context, in Input) (*Run, error)
+  (*Conversation) SetChoices(ctx context.Context, choices Choices) error
   (*Conversation) SetHostState(ctx context.Context, key string, value string) error
   (*Conversation) SetMode(ctx context.Context, name string) error
   (*Conversation) Steer(ctx context.Context, in Input) (*PreparedSteer, error)
@@ -149,11 +161,15 @@ type Dispatched = github.com/hollis-labs/nanite/internal/events.Dispatched struc
   field Result encoding/json.RawMessage
   field IsError bool
   field Err string
+const EffortHigh untyped string
+const EffortLow untyped string
+const EffortMedium untyped string
 var ErrAuthRequestGone error
 var ErrBusy error
 var ErrDailyBudget error
 var ErrInputClosed error
 var ErrIntegrity error
+var ErrInvalidChoice error
 var ErrNoConversation error
 var ErrNoInterrupted error
 var ErrNoStarts error
@@ -304,6 +320,8 @@ type Options struct
   field HideDir bool
   field GlobalSkillsDir string
   field Model string
+  field Models []string
+  field Effort string
   field Sampling *Sampling
   field PermissionMode string
   field MCPServers map[string]MCPServer

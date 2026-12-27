@@ -79,6 +79,37 @@ name and URI. Other content is ignored: no prompt capability beyond the baseline
 `session/cancel` cancels the turn. A prompt sent during a turn waits for it; to add to the
 running turn instead, steer it.
 
+## Config options
+
+session/new, session/load and session/resume answer with two `configOptions`, set with
+`session/set_config_option`. Their ids are fixed:
+
+| id | category | type | values | effect |
+| --- | --- | --- | --- | --- |
+| `model` | `model` | `select` | the agent's chat model, the other models it names for the same provider (providers.yaml uses, subtask variants), embedders' `Options.Models`, and for the built-in `anthropic` provider `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` | the chat model of the session's turns, as `--model` sets it for a run |
+| `effort` | `thought_level` | `select` | `default`, `low`, `medium`, `high` | how much the model reasons (below) |
+
+Effort reaches the provider as it takes it:
+
+| Model | `low` / `medium` / `high` | `default` |
+| --- | --- | --- |
+| Claude 4.6 and later, all Claude 5 (adaptive thinking) | `thinking: {type: adaptive}` and `output_config.effort` of the same name | nothing sent: the model's default effort |
+| older Claude models (thinking budget) | no thinking / `budget_tokens` 8000 / 20000 (kept below `max_tokens`) | no thinking |
+| OpenAI reasoning models | `low` / `medium` / `high` reasoning effort | the adapter's default |
+
+`currentValue` is what the next turn uses: the session's own choice, or else the agent's (its chat
+model; `default` for effort, which uses `Options.Effort` when an embedder sets one). A change
+applies from the next turn (a running turn keeps what it started with), is kept with the
+conversation (so session/load and resume, in this process or a new one, show and use it), and is
+answered with every option. A `config_option_update` with every option is also sent. An unknown
+option id, a value that is not offered or a value that is not a string is error `-32602`, and
+nothing changes. Setting `default` clears the session's effort. A turn's context manifest records
+its `effort`.
+
+```json
+{"sessionId": "...", "configId": "effort", "value": "high"}
+```
+
 ## Steering
 
 Nanite takes input in the middle of a turn, as Tether sends it to claude-agent-acp and codex-acp.

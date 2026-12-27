@@ -187,7 +187,9 @@ func TestSteeringRacesCancel(t *testing.T) {
 		var wg sync.WaitGroup
 		var steer acp.SteeringResponse
 		var steerErr error
-		wg.Go(func() { steer, steerErr = conn.Steer(t.Context(), sess.SessionID, []acp.ContentBlock{acp.TextBlock("racing")}) })
+		wg.Go(func() {
+			steer, steerErr = conn.Steer(t.Context(), sess.SessionID, []acp.ContentBlock{acp.TextBlock("racing")})
+		})
 		if err := conn.Cancel(t.Context(), sess.SessionID); err != nil {
 			t.Fatal(err)
 		}

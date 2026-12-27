@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **ACP config options `model` and `effort`.** session/new, load and resume list them, and
+  `session/set_config_option` sets them for the session from its next turn; they persist with the
+  conversation. Effort reaches Anthropic's adaptive-thinking models (Claude 4.6 and later) as
+  `thinking: {type: adaptive}` with `output_config.effort`, whose thinking blocks the adapter now
+  keeps without the interleaved-thinking beta; older Claude models get a thinking budget (none,
+  8k, 20k) and OpenAI reasoning models an effort. With no effort chosen nothing is sent, as before.
+  Embedders get `Conversation.Choices` and `SetChoices`, `Options.Models`, `Options.Effort`,
+  `ErrInvalidChoice` and the `Effort*` constants; the context manifest records `effort`. See
+  [config options](docs/acp.md#config-options).
 - **ACP steering.** `nanite acp` advertises `_meta.steering.supported` in the initialize result
   and serves `_session/steering`: input sent during a turn joins it (`injected`) and goes to the
   model with its next request; with no turn running the answer is `promptRequired`. Embedders

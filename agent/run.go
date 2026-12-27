@@ -54,6 +54,27 @@ type InputInjected = events.InputInjected
 // is ending, has ended or was cancelled. Send the input as a new turn.
 var ErrInputClosed = engine.ErrInputClosed
 
+// Choices are a conversation's runtime choices: its model and reasoning
+// effort. "" leaves the agent's own.
+type Choices = engine.Choices
+
+// ChoiceState is a conversation's effective model and effort, the values
+// that may be chosen and its own choices.
+type ChoiceState = engine.ChoiceState
+
+// ErrInvalidChoice wraps a model or effort SetChoices does not offer.
+var ErrInvalidChoice = engine.ErrInvalidChoice
+
+// Reasoning efforts. Anthropic's adaptive-thinking models (Claude 4.6 and
+// later) take them as output_config.effort; older Claude models get no, an
+// 8k or a 20k thinking budget, and OpenAI reasoning models low, medium or
+// high effort.
+const (
+	EffortLow    = engine.EffortLow
+	EffortMedium = engine.EffortMedium
+	EffortHigh   = engine.EffortHigh
+)
+
 // Thinking carries a completed reasoning fragment when the provider exposes one.
 type Thinking = events.Thinking
 

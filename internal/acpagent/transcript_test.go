@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
+	"github.com/hollis-labs/libs/llm/core/llmcontracts"
 	"github.com/hollis-labs/libs/llm/core/llmtypes"
 	"github.com/hollis-labs/nanite/internal/provider/fake"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 )
 
 var updateFixtures = flag.Bool("update-fixtures", false, "rewrite the recorded ACP transcripts in testdata")
@@ -24,14 +26,18 @@ type scriptedModel struct {
 	reply  func(i int, req llmtypes.ChatRequest) fake.Response
 	before func(i int)
 
-	mu   sync.Mutex
-	reqs []llmtypes.ChatRequest
+	mu        sync.Mutex
+	reqs      []llmtypes.ChatRequest
+	reasoning []llmcontracts.ReasoningConfig // what each request's context asked for
+	efforts   []string                       // and its effort (sampling.EffortFrom)
 }
 
 func (m *scriptedModel) StreamChat(ctx context.Context, req llmtypes.ChatRequest) (<-chan llmtypes.StreamEvent, error) {
 	m.mu.Lock()
 	i := len(m.reqs)
 	m.reqs = append(m.reqs, req)
+	m.reasoning = append(m.reasoning, llmcontracts.ReasoningConfigFromContext(ctx))
+	m.efforts = append(m.efforts, sampling.EffortFrom(ctx))
 	m.mu.Unlock()
 	if m.before != nil {
 		m.before(i)
@@ -147,4 +153,21 @@ func recordedConn(t *testing.T, a *Agent, c *client) (*acp.ClientConn, *recorder
 	rec := &recorder{}
 	conn, init := serveWith(t, a, c, acp.ConnOptions{Observe: rec.observe})
 	return conn, rec, init
+}
+
+func (m *scriptedModel) reasonings() []llmcontracts.ReasoningConfig {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]llmcontracts.ReasoningConfig(nil), m.reasoning...)
+}
+
+// echoScript answers every request "ok: <last user text>".
+func echoScript() *scriptedModel {
+	return &scriptedModel{reply: func(_ int, req llmtypes.ChatRequest) fake.Response { return fake.Text("ok: " + lastUserText(req)) }}
+}
+
+func (m *scriptedModel) effortsSeen() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.efforts...)
 }

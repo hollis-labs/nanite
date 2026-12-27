@@ -456,6 +456,9 @@ func TestGatewayEffortHints(t *testing.T) {
 		}
 	}
 	// anthropic-opus (adaptive) at high: adaptive thinking and the level.
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "station-claude/anthropic-opus"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, "high"); err != nil {
 		t.Fatal(err)
 	}

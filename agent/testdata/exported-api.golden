@@ -454,9 +454,11 @@ type ProviderSpec = github.com/hollis-labs/nanite/internal/provider.Spec struct
   field Scopes []string
   field DisableAnthropicBeta bool
   field DisableCacheControl bool
-  field Models []github.com/hollis-labs/nanite/internal/provider.ModelEntry
+  field Models []string
+  field ModelEfforts map[string]string
   field Effort string
   (ProviderSpec) EffortFor(model string) string
+  (*ProviderSpec) UnmarshalYAML(node *gopkg.in/yaml.v3.Node) error
   (ProviderSpec) Validate() error
 type Question = github.com/hollis-labs/nanite/internal/events.Question struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta

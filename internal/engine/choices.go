@@ -300,7 +300,7 @@ func (e *Engine) models(ctx context.Context, def definition.Definition) (authore
 	maps.Copy(named, e.cfg.Providers)
 	for _, name := range slices.Sorted(maps.Keys(named)) {
 		for _, m := range named[name].Models {
-			add(name, m.ID)
+			add(name, m)
 		}
 	}
 	for _, m := range e.cfg.Models {
@@ -345,11 +345,16 @@ func (e *Engine) choiceOf(def definition.Definition, models []ModelChoice, id st
 // gateway alias on the anthropic wire is not known to take a thinking
 // budget or an effort level, so they take only the default.
 func effortsFor(c ModelChoice) []string {
-	// A providers.yaml effort hint decides first.
+	// A providers.yaml effort hint decides first. adaptive and budget are
+	// Anthropic thinking: validation refuses them on another wire, and they
+	// offer nothing there, so an offer always changes the request.
 	switch c.Effort {
 	case provider.EffortNone:
 		return nil
 	case provider.EffortAdaptive, provider.EffortBudget:
+		if c.Wire != provider.WireAnthropic {
+			return nil
+		}
 		return slices.Clone(Efforts)
 	}
 	switch c.Wire {

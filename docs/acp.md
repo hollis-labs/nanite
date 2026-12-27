@@ -268,6 +268,9 @@ A providers.yaml effort hint (`effort: adaptive | budget | none` on a provider o
 entry, [agent-directory.md](agent-directory.md)) decides first, for a model whose name says
 nothing, such as a gateway alias: `adaptive` and `budget` offer `low`, `medium` and `high` (sent as
 adaptive thinking with `output_config.effort`, or as a thinking budget), `none` only `default`.
+`adaptive` and `budget` are accepted on the Anthropic wire only; on another wire the agent directory
+is refused, so no offered level goes unsent. A thinking budget is sent without the
+`anthropic-beta` header when the provider sets `disable_anthropic_beta`.
 Without a hint, the `effort` values are `default` and the levels the current model takes: `low`, `medium` and
 `high` on the Anthropic wire for a Claude model (`claude-*`) and on the `openai` and
 `openai-responses` wires; only `default` on `openai-chat` (Chat Completions carries no effort) and

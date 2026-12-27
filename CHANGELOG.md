@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.23.7
+
+Review findings on 0.23.5 (D1; Torque CW-20261227-0069, 34269–34272).
+
+- **Effort hints match the wire** (J1, 34269). `adaptive` and `budget` are Anthropic thinking: on an
+  `openai-chat`, `openai` or `openai-responses` provider (or one of its models) they are now refused
+  by `nanite validate` and when the agent directory loads, naming the wire, instead of offering
+  `low`/`medium`/`high` that no request carried. `none` stays valid on any wire.
+- **A thinking budget without the beta header** (J2, 34270). With `disable_anthropic_beta: true`,
+  a `budget` hint (and an older Claude model) offered `medium` and `high` but sent no budget: the
+  budget was tied to the interleaved-thinking beta. `thinking.budget_tokens` needs no beta, so it is
+  now sent (8000, 20000) without the header; only interleaving between tool calls needs the beta.
+- **An empty or null effort is refused** (J3, 34271), on a provider or a `models` entry, instead of
+  silently inheriting. Leave the key out to inherit.
+- **`ProviderSpec.Models` is `[]string` again** (J4, 34272), as before 0.23.5, so existing Go
+  embedders compile. Per-model hints are the new `ProviderSpec.ModelEfforts` (model → hint), which
+  providers.yaml's `{id, effort}` entries fill. Code written against 0.23.5's `[]ModelEntry` must
+  move to `Models` plus `ModelEfforts`.
+
 ## 0.23.6
 
 - **Durable steering (D9).** An `injected` answer to `_session/steering` (and a successful

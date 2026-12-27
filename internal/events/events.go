@@ -93,6 +93,14 @@ type InputInjected struct {
 	Text      string
 }
 
+// SkillSkipped reports a skill of a global or host skills directory that
+// could not be loaded: the turn runs without it. File is its SKILL.md (or
+// the directory), Reason why.
+type SkillSkipped struct {
+	EventMeta
+	File, Reason string
+}
+
 // Thinking contains newly generated reasoning text.
 type Thinking struct {
 	EventMeta

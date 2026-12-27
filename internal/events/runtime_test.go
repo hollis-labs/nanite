@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hollis-labs/libs/harness/core/adapters/runtimeevents"
@@ -135,5 +136,20 @@ func TestRuntimeReportsDecisionAndManifest(t *testing.T) {
 	}
 	if !slices.Equal(phases, []string{"request_context", "context_manifest"}) {
 		t.Fatal(phases)
+	}
+}
+
+// A skipped skill reaches the runtime event log with its file and reason
+// (review 34234).
+func TestSkillSkippedReachesTheEventLog(t *testing.T) {
+	var sink recordSink
+	runtime := NewRuntime(&sink, slog.Default())
+	runtime.Observe(t.Context(), "conversation", "turn", RunStarted{})
+	runtime.Observe(t.Context(), "conversation", "turn", SkillSkipped{File: "/w/.claude/skills/bad/SKILL.md", Reason: "unterminated skill frontmatter"})
+	raw, _ := json.Marshal(sink)
+	for _, want := range []string{"skill_skipped", "/w/.claude/skills/bad/SKILL.md", "unterminated skill frontmatter"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("event log lacks %q: %s", want, raw)
+		}
 	}
 }

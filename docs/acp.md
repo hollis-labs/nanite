@@ -247,8 +247,11 @@ names never contain one), so `station/go-gpt`, `station-claude/anthropic-opus` o
 `anthropic/claude-sonnet-5-5`. The model option offers, in order: the chat selection; the model of
 every providers.yaml `use` and subtask variant, on its provider; each named provider's `models`
 list; an embedder's `Options.Models` (on the chat provider); and the current models of a built-in
-provider (`anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) only when its
-key can be found, checked as `nanite auth status` checks it, without reading the key. A gateway
+provider (`anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`; `openai`:
+`gpt-6-astra`, `gpt-5.6`) only when its key is present: a `file://` key reference whose file
+exists, or an `env://` variable that is set. Offering models never reads a key, and the keychain
+is not consulted for it, so a key kept only in the keychain does not add its family (an explicit
+`use` still names a model). A gateway
 seat with no Anthropic key offers no `anthropic/claude-*`; providers.yaml providers are always
 listed. Each value's name says its provider and wire
 (`go-glm (station-chat, openai-chat)`). Values and `currentValue` are always provider-qualified,

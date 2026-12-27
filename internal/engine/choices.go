@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/hollis-labs/libs/llm/core/llmcontracts"
-	"github.com/hollis-labs/libs/security/secrets"
 	"github.com/hollis-labs/nanite/internal/authored"
 	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/provider"
@@ -82,6 +81,7 @@ type ChoiceState struct {
 // agent names: the current models of the family.
 var knownModels = map[string][]string{
 	provider.BuiltinAnthropic: {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"},
+	provider.BuiltinOpenAI:    {"gpt-6-astra", "gpt-5.6"},
 }
 
 // Choices returns a conversation's runtime choices and what may be chosen.
@@ -298,25 +298,12 @@ func (e *Engine) models(ctx context.Context, def definition.Definition) (authore
 	return sel, out
 }
 
-// builtinKeyFound reports whether a built-in provider's key can be found,
-// without reading it: Config.KeyHas, or else file and env references only
-// (a keychain read can prompt).
+// builtinKeyFound reports whether a built-in provider's key is present,
+// without reading it or any other secret: a file:// reference that exists,
+// an env:// variable that is set (provider.KeyRefPresent). The keychain and
+// other stores are never looked at here.
 func (e *Engine) builtinKeyFound(ctx context.Context, name string) bool {
-	has := e.cfg.KeyHas
-	if has == nil {
-		resolver := e.cfg.ProviderConfig.Secrets
-		if resolver == nil {
-			resolver = secrets.New()
-		}
-		has = func(ctx context.Context, ref string) (bool, bool, error) {
-			if !strings.HasPrefix(ref, "file://") && !strings.HasPrefix(ref, "env://") {
-				return false, false, nil
-			}
-			_, err := resolver.Resolve(ctx, ref)
-			return err == nil, true, err
-		}
-	}
-	return provider.KeyStatusFor(ctx, name, e.cfg.ProviderConfig.Gateway, has).Found
+	return provider.KeyStatusFor(ctx, name, e.cfg.ProviderConfig.Gateway, provider.KeyRefPresent).Found
 }
 
 // choiceOf is the offered choice with id, or one made from it (a model no

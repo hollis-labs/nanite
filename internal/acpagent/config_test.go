@@ -3,6 +3,8 @@ package acpagent
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -288,6 +290,41 @@ func TestBuiltinFamilyNeedsItsKey(t *testing.T) {
 	anthropicKey(t)
 	if got := list(); !slices.Contains(got, "anthropic/claude-opus-5-5") {
 		t.Errorf("with an Anthropic key the family is missing: %q", got)
+	}
+
+	// Offering models never reads a key: an unreadable key file still
+	// counts as present (a read would fail), and a keychain reference is
+	// not looked at, so it offers nothing (review 34162).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(dir, "locked.key")
+	if err := os.WriteFile(locked, []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "file://"+locked)
+	if got := list(); !slices.Contains(got, "anthropic/claude-opus-5-5") {
+		t.Errorf("an unreadable key file should count as present without a read: %q", got)
+	}
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "keychain://nanite/provider/anthropic")
+	if got := list(); slices.ContainsFunc(got, func(v string) bool { return strings.HasPrefix(v, "anthropic/") }) {
+		t.Errorf("a keychain reference was consulted: %q", got)
+	}
+
+	// The OpenAI family the same way (review 34161).
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "")
+	t.Setenv("NANITE_PROVIDER_KEY_REF_OPENAI", "")
+	if got := list(); slices.ContainsFunc(got, func(v string) bool { return strings.HasPrefix(v, "openai/") }) {
+		t.Errorf("a seat with no OpenAI key offers %q", got)
+	}
+	t.Setenv("NANITE_PROVIDER_KEY_REF_OPENAI", "file://"+locked)
+	if got := list(); !slices.Contains(got, "openai/gpt-6-astra") || !slices.Contains(got, "openai/gpt-5.6") {
+		t.Errorf("with an OpenAI key the family is missing: %q", got)
 	}
 }
 

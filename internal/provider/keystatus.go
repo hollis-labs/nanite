@@ -71,6 +71,30 @@ func ResolveKey(ctx context.Context, provider string, gateway Gateway, resolver 
 // without reading (a helper backend), and then found is the caller's best guess.
 type Has func(ctx context.Context, ref string) (found, checked bool, err error)
 
+// KeyRefPresent reports whether a key reference names something present,
+// without reading a secret: a file:// path that exists as a regular file
+// (by stat; a file it cannot read still counts), an env:// variable that is
+// set. Any other scheme (keychain, op, helper) is not looked at and counts as
+// absent. It is the probe for offering models, which must never read keys.
+func KeyRefPresent(_ context.Context, ref string) (found, checked bool, err error) {
+	r, perr := secrets.ParseRef(ref)
+	if perr != nil {
+		return false, true, nil
+	}
+	switch r.Scheme {
+	case "file":
+		if len(r.Path) != 1 {
+			return false, true, nil
+		}
+		info, err := os.Stat(r.Path[0])
+		return err == nil && info.Mode().IsRegular(), true, nil
+	case "env":
+		v, ok := os.LookupEnv(r.Key())
+		return ok && v != "", true, nil
+	}
+	return false, true, nil
+}
+
 // KeyStatusFor is ResolveKey's lookup without reading the key: the same references in the same
 // order, each asked of has.
 func KeyStatusFor(ctx context.Context, provider string, gateway Gateway, has Has) KeyStatus {

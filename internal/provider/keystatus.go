@@ -34,11 +34,15 @@ func ResolveKey(ctx context.Context, provider string, gateway Gateway, resolver 
 	st := KeyStatus{Provider: provider, Tried: []string{}}
 	refs := builtinRefs(provider, gateway)
 	var failures []error
-	for _, ref := range refs {
-		st.Tried = append(st.Tried, ref)
-		resolved, err := resolver.Resolve(ctx, ref)
+	for _, k := range refs {
+		st.Tried = append(st.Tried, k.shown())
+		if !validKeyRef(k.ref) {
+			failures = append(failures, k.invalid())
+			continue
+		}
+		resolved, err := resolver.Resolve(ctx, k.ref)
 		if err == nil {
-			st.Found, st.Source = true, ref
+			st.Found, st.Source = true, k.ref
 			return resolved.Secret.Reveal(), st, nil
 		}
 		failures = append(failures, err)
@@ -73,15 +77,15 @@ func KeyStatusFor(ctx context.Context, provider string, gateway Gateway, has Has
 
 // builtinRefs are the references a built-in provider's key is looked for
 // at, in order.
-func builtinRefs(provider string, gateway Gateway) []string {
-	var refs []string
-	if ref := envKeyRef(provider); ref != "" {
-		refs = append(refs, ref)
+func builtinRefs(provider string, gateway Gateway) []keyRef {
+	var refs []keyRef
+	if k, ok := envKeyRef(provider); ok {
+		refs = append(refs, k)
 	}
 	if gateway.KeyRef != "" {
-		refs = append(refs, gateway.KeyRef)
+		refs = append(refs, keyRef{ref: gateway.KeyRef, origin: "the gateway key reference (NANITE_GATEWAY_KEY_REF or nanite.gateway.key_ref)"})
 	}
-	return append(refs, "keychain://nanite/provider/"+provider)
+	return append(refs, keyRef{ref: "keychain://nanite/provider/" + provider, origin: "the keychain"})
 }
 
 // NamedKeyStatus is KeyStatusFor for a providers.yaml provider: the reference in
@@ -96,10 +100,15 @@ func NamedKeyStatus(ctx context.Context, spec Spec, has Has) KeyStatus {
 	return walk(ctx, st, spec.keyRefs(), spec.KeyEnv, has)
 }
 
-func walk(ctx context.Context, st KeyStatus, refs []string, envName string, has Has) KeyStatus {
+func walk(ctx context.Context, st KeyStatus, refs []keyRef, envName string, has Has) KeyStatus {
 	var failures []error
-	for _, ref := range refs {
-		st.Tried = append(st.Tried, ref)
+	for _, k := range refs {
+		st.Tried = append(st.Tried, k.shown())
+		if !validKeyRef(k.ref) {
+			failures = append(failures, k.invalid())
+			continue
+		}
+		ref := k.ref
 		found, checked, err := has(ctx, ref)
 		if found {
 			st.Found, st.Source = true, ref

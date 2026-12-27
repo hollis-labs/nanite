@@ -372,3 +372,68 @@ func TestChoicesNoLostUpdate(t *testing.T) {
 		}
 	}
 }
+
+// The reviewer's repro of the 0072 lost update, in both orders:
+// session/set_mode(plan) and session/set_config_option(effort=low) sent back
+// to back without waiting; after close and resume the session is in plan
+// mode with effort low. Run with -race -count=50.
+func TestModeAndEffortPipelinedBothOrders(t *testing.T) {
+	for _, modeFirst := range []bool{true, false} {
+		name := "effort first"
+		if modeFirst {
+			name = "mode first"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, _ := steeringAgent(t, echoScript())
+			conn, _, _ := recordedConn(t, a, &client{})
+			cwd := t.TempDir()
+			sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: cwd})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for round := 0; round < 8; round++ {
+				if err := conn.SetMode(t.Context(), sess.SessionID, "default"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, "default"); err != nil {
+					t.Fatal(err)
+				}
+				mode := func() (*acp.Pending, error) {
+					return conn.Conn().Send(acp.MethodSessionSetMode, acp.SetModeRequest{SessionID: sess.SessionID, ModeID: "plan"})
+				}
+				effort := func() (*acp.Pending, error) {
+					return conn.Conn().Send(acp.MethodSessionSetConfig, acp.SetConfigOptionRequest{SessionID: sess.SessionID, ConfigID: ConfigEffort, Value: json.RawMessage(`"low"`)})
+				}
+				first, second := mode, effort
+				if !modeFirst {
+					first, second = effort, mode
+				}
+				p1, err := first()
+				if err != nil {
+					t.Fatal(err)
+				}
+				p2, err := second()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var r1, r2 json.RawMessage
+				if err := p1.Wait(t.Context(), &r1); err != nil {
+					t.Fatal(err)
+				}
+				if err := p2.Wait(t.Context(), &r2); err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.CloseSession(t.Context(), sess.SessionID); err != nil {
+					t.Fatal(err)
+				}
+				resumed, err := conn.ResumeSession(t.Context(), acp.ResumeSessionRequest{SessionID: sess.SessionID, Cwd: cwd})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, v := option(t, resumed.ConfigOptions, ConfigEffort); resumed.Modes.CurrentModeID != "plan" || v != "low" {
+					t.Fatalf("round %d: mode %q effort %q after resume, want plan and low", round, resumed.Modes.CurrentModeID, v)
+				}
+			}
+		})
+	}
+}

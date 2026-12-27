@@ -63,7 +63,7 @@ func TestKeyRefEnvComesFirst(t *testing.T) {
 
 	t.Setenv("NANITE_PROVIDER_KEY_REF_MY_GATEWAY", envRef)
 	spec := Spec{Name: "my-gateway", KeyRef: gwRef}
-	if got := spec.keyRefs(); len(got) != 2 || got[0] != envRef || got[1] != gwRef {
+	if got := spec.keyRefs(); len(got) != 2 || got[0].ref != envRef || got[1].ref != gwRef {
 		t.Errorf("named provider refs %q", got)
 	}
 	if st := NamedKeyStatus(t.Context(), spec, has); st.Source != envRef {
@@ -92,5 +92,59 @@ func TestKeyNotFoundNamesEnvOptions(t *testing.T) {
 	}
 	if strings.Contains(msg, envValue) {
 		t.Fatal("error shows the key")
+	}
+}
+
+// A value that is not a key reference (a key pasted where its reference
+// belongs) is never shown: not in Tried, Source or an error, from the
+// environment alias, the gateway reference or a providers.yaml key_ref.
+// The diagnostic names the setting instead.
+func TestInvalidKeyRefNeverShown(t *testing.T) {
+	secretstest.Install(t)
+	const marker = "PASTED-VALUE-MARKER-7f3a"
+	has := func(_ context.Context, ref string) (bool, bool, error) { return false, true, nil }
+	check := func(where string, texts ...string) {
+		t.Helper()
+		for _, s := range texts {
+			if strings.Contains(s, marker) {
+				t.Errorf("%s shows the value: %q", where, s)
+			}
+		}
+	}
+
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", marker)
+	_, st, err := ResolveKey(t.Context(), "anthropic", Gateway{KeyRef: marker}, nil)
+	if err == nil {
+		t.Fatal("a pasted value resolved")
+	}
+	check("ResolveKey", append(st.Tried, st.Source, st.Error, err.Error())...)
+	for _, want := range []string{"NANITE_PROVIDER_KEY_REF_ANTHROPIC is not a valid key reference", "gateway key reference"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not say %q: %v", want, err)
+		}
+	}
+	ks := KeyStatusFor(t.Context(), "anthropic", Gateway{KeyRef: marker}, has)
+	check("KeyStatusFor", append(ks.Tried, ks.Source, ks.Error)...)
+
+	t.Setenv("NANITE_PROVIDER_KEY_REF_MY_GATEWAY", "")
+	ns := NamedKeyStatus(t.Context(), Spec{Name: "my-gateway", KeyRef: marker}, has)
+	check("NamedKeyStatus", append(ns.Tried, ns.Source, ns.Error)...)
+	if !strings.Contains(ns.Error, "key_ref of provider my-gateway") {
+		t.Errorf("named diagnostic %q", ns.Error)
+	}
+
+	// A valid reference is shown as it is.
+	ref := keyFile(t, "real.key", "fixture-value")
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", ref)
+	if _, st, err := ResolveKey(t.Context(), "anthropic", Gateway{}, nil); err != nil || st.Source != ref || st.Tried[0] != ref {
+		t.Errorf("valid reference: %+v, %v", st, err)
+	}
+}
+
+// A providers.yaml provider's missing-key help names only what it resolves.
+func TestNamedKeyHelp(t *testing.T) {
+	help := NamedKeyHelp("station-claude", "")
+	if strings.Contains(help, "NANITE_GATEWAY_KEY_REF") || !strings.Contains(help, "NANITE_PROVIDER_KEY_REF_STATION_CLAUDE") || !strings.Contains(help, "key_ref") {
+		t.Errorf("named help %q", help)
 	}
 }

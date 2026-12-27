@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/google/go-cmp v0.7.0
-	github.com/hollis-labs/libs/agent/acp v0.1.1-0.20261227162141-ad5063e8f3b9
+	github.com/hollis-labs/libs/agent/acp v0.2.0
 	github.com/hollis-labs/libs/agent/agentdir v0.7.0
 	github.com/hollis-labs/libs/agent/chat v0.4.0
 	github.com/hollis-labs/libs/agent/steer v0.2.0

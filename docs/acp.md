@@ -88,7 +88,7 @@ configuration has the host). Its model aliases
 are wire-specific: each alias answers on one API (Anthropic Messages, OpenAI Chat Completions or
 OpenAI Responses), and an alias asked on another wire answers `model_not_available`. So the seat's
 agent home names one provider per wire, each listing the aliases it serves, with `use.chat`
-selecting the default. `nanite acp` has no other flags than `-C`: the seat sets everything here
+selecting the default. `-C <agent-directory>` is the only flag `nanite acp` accepts: the seat sets everything here
 through the home's files and the environment.
 
 The seat's environment points `NANITE_HOME` at that agent home (with its `host.yaml`, `agent.md`
@@ -137,7 +137,8 @@ conversation), which the gateway needs for `go-glm`, on every wire and after eve
   the seat's `HOME`.
 - `NANITE_GATEWAY_URL`, for a single gateway with the built-in provider.
 
-Nothing else is required. Check the same environment before the first session; `auth status`
+A fleet gateway seat also needs its agent home's `providers.yaml` (above). Check the same
+environment before the first session; `auth status`
 never shows the key:
 
 ```sh

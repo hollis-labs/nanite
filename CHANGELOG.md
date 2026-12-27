@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.23.0
+
+`nanite acp` as a full Tether ACP runtime (Torque CW-20261227-0069): steering, the `model` and
+`effort` config options, session modes, and seat setup from the environment.
 
 - **Seat credentials from the environment.** `NANITE_PROVIDER_KEY_REF_<PROVIDER>` (for example
   `NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///srv/seat/llm.token`) names a provider's key reference
@@ -38,6 +41,11 @@
   get `agent.Run.Inject`, `agent.ErrInputClosed`, the `agent.InputInjected` event and
   `chatrunner.Injector`. Requires `libs/agent/acp` with the steering extension. See
   [ACP steering](docs/acp.md#steering).
+- **Key references never echo a value.** A value in `NANITE_PROVIDER_KEY_REF_<PROVIDER>`,
+  `NANITE_GATEWAY_KEY_REF` or a `key_ref` that is not a `file://`, `keychain://` or `env://`
+  reference is never used as a key and never shown: `auth status` (text and `--json`) and errors
+  name the setting with `<redacted: not a key reference>`. A providers.yaml provider's missing-key
+  hint names only what that provider resolves.
 - **`write_file` creates missing parent directories.** Writing `replies/x.md` into a workspace
   without `replies/` used to fail with `openat replies/.nanite-write-<id>: no such file or
   directory`; it now creates the directories, as Claude Code's and OpenCode's write tools do. They
@@ -47,6 +55,20 @@
   should be, or a directory that cannot be written, is reported by its workspace path, and write
   errors name the requested file instead of the temporary one. `edit_file` only edits existing
   files and is unchanged.
+- **Explicit permission denies hold across modes, and Bash globs are anchored (#126).**
+
+Dependencies: `libs/agent/acp` v0.2.0 (the steering extension). The Substrate BOM bump to acp
+v0.2.0 is hollis-labs/substrate#115; Nanite's Substrate pin is not moved in this release (the
+newer Substrate BOM also moves `libs/agent/chat` to v0.4.1), so `substrate pins check --app .`
+reports the acp pin ahead of the pinned BOM. Fix forward in 0.23.1.
+
+Known follow-ups (0.23.1): a per-provider and per-model `effort` hint for gateway aliases; a
+restart-then-resume regression run with a second process; the Substrate pin and `project.yaml`
+alignment with `agent/chat` v0.4.1; the libs `agent/acp` CHANGELOG heading for v0.2.0; and
+post-release review findings.
+
+## 0.22.0
+
 - **Workspace boot and evaluation controls.** The public `workspace` package
   exposes CLI discovery and defaults. Workspace runs discover fallback
   skill folders. Agent profiles can select base prompts by model and child

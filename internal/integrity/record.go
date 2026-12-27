@@ -18,6 +18,7 @@ const (
 	subtypeTurnResume   = "nanite.turn.resume"
 	subtypeCompaction   = "nanite.compaction"
 	subtypePermission   = "nanite.permission"
+	subtypeInputPending = "nanite.input.pending"
 )
 
 // Turn statuses. A finish record carries one of the terminal ones.
@@ -50,6 +51,16 @@ type messageBody struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
 	TurnID  string          `json:"nanite_turn_id"`
+	// Inputs are the pending inputs the message stores: a user message
+	// carrying them later in a turn is steering input, not a second
+	// person's message.
+	Inputs []string `json:"nanite_inputs"`
+}
+
+// pendingPayload mirrors the store's nanite.input.pending payload.
+type pendingPayload struct {
+	TurnID string `json:"turn_id"`
+	Text   string `json:"text"`
 }
 
 // block mirrors llmtypes.ContentBlock field for field. History decodes
@@ -96,6 +107,7 @@ type message struct {
 	turn   string
 	first  string // the first block's type, which the index role depends on
 	blocks []block
+	inputs int // how many pending inputs it stores
 }
 
 // kind classifies a message the way a turn writes it.
@@ -146,7 +158,7 @@ func projected(r record) (message, error) {
 	if err := json.Unmarshal(body.Content, &blocks); err != nil {
 		return message{}, err
 	}
-	m := message{id: r.UUID, role: body.Role, turn: body.TurnID}
+	m := message{id: r.UUID, role: body.Role, turn: body.TurnID, inputs: len(body.Inputs)}
 	if len(blocks) > 0 {
 		m.first = blocks[0].Type
 	}

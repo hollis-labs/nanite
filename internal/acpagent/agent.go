@@ -208,7 +208,11 @@ func (a *Agent) reattach(ctx context.Context, as *acp.Session, id, cwd string, s
 	if err != nil {
 		return sessionState{}, err
 	}
-	return st, replayHistory(ctx, as, history)
+	pending, err := c.PendingInput(ctx)
+	if err != nil {
+		return sessionState{}, err
+	}
+	return st, replayHistory(ctx, as, history, pending)
 }
 
 // CloseSession implements acp.SessionCloser: the session's runner is closed.

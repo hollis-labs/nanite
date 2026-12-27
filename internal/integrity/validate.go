@@ -245,6 +245,12 @@ func (w *walker) sideband(i int, r record) bool {
 		}
 		w.compactions = append(w.compactions, compactionRef{record: i, id: r.UUID, through: p.ThroughMessageID})
 	case subtypePermission:
+	case subtypeInputPending:
+		if _, err := decodePayload[pendingPayload](r.Payload); err != nil || r.UUID == "" {
+			w.add(CodeInvalidRecord, Unsafe, w.at(i), "the pending input record has no readable input", "record", r.UUID)
+			return true
+		}
+		w.needsConversation(i, "pending input")
 	default:
 		return false
 	}
@@ -365,7 +371,9 @@ func (w *walker) message(i int, r record) {
 
 	switch k {
 	case kindOwner:
-		if t.messages > 1 {
+		// Steering input the turn took is stored as a user message listing
+		// the inputs it folds in.
+		if t.messages > 1 && m.inputs == 0 {
 			w.add(CodeIllegalRoleOrdering, Unsafe, w.span(t.start, i), "a second person's message inside one turn", "message", m.id, "turn", t.id)
 		}
 	case kindClosing:

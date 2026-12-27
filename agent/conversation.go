@@ -38,6 +38,17 @@ type Message = store.Message
 // InterruptedTurn identifies the unfinished turn and its stored user message.
 type InterruptedTurn = store.InterruptedTurn
 
+// PendingInput is steering input (Run.Inject) a turn accepted and never
+// stored as a message: the process stopped first. The conversation's next
+// turn stores it ahead of its own text, in text blocks named
+// RecoveredInputBlock.
+type PendingInput = store.PendingInput
+
+// RecoveredInputBlock is the Name of a text block in a user message that
+// carries a PendingInput folded into a later turn. The text is what the
+// person said.
+const RecoveredInputBlock = engine.RecoveredInputBlock
+
 // NewConversation creates a conversation.
 func (a *Agent) NewConversation(ctx context.Context, options ...ConversationOption) (*Conversation, error) {
 	now := time.Now().UTC()
@@ -172,6 +183,13 @@ func (c *Conversation) History(ctx context.Context) ([]Message, error) {
 	return slices.DeleteFunc(history, func(m Message) bool {
 		return recovery.IsClosingPrompt(m.Role, m.Blocks)
 	}), nil
+}
+
+// PendingInput returns the steering input the conversation's turns accepted
+// and never stored, oldest first: the next turn stores it. A history view
+// shows it after History, as what the person said.
+func (c *Conversation) PendingInput(ctx context.Context) ([]PendingInput, error) {
+	return c.agent.store.PendingInputs(ctx, c.id)
 }
 
 // SourceNotice is the Input.Source of a turn a host starts because a notice

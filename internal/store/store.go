@@ -112,6 +112,9 @@ type Message struct {
 	// Seq is the message's position in its conversation, from 1. It is set
 	// when a message is read back and ignored when one is appended.
 	Seq int
+	// Inputs are the IDs of the pending inputs (Journal.RecordInput) the
+	// message stores; appending it clears them. Not read back.
+	Inputs []string
 }
 
 func NewID(now time.Time) string {

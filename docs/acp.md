@@ -343,6 +343,27 @@ the end of the turn, so the next prompt sees it. After `session/cancel` the turn
 for the turn running when it arrives (in wire order with prompts and cancels): if that turn ends
 before it takes the input, the answer is `promptRequired` and no later turn ever receives it.
 
+### A steer survives the agent stopping
+
+`injected` is durable: before Nanite answers it, the input is in the session's transcript, one
+fsynced record with its own id and the turn it was given to. The message that stores the input
+lists that id and clears it in the same record, so wherever the process stops (SIGKILL, a power
+loss), each injected input is afterwards either stored in its place or pending, never both and
+never lost.
+
+- **Stored before the stop.** It replays as an ordinary `user_message_chunk` in its place, and the
+  model sees it in the history of the next turn, once.
+- **Pending (accepted, never stored).** session/load (and resume with replay) shows it after the
+  history, once, as a `user_message_chunk` marked `"_meta": {"recovered": true}`. Loading or
+  resuming never starts a turn. The session's next prompt stores it at the front of that turn's
+  user message, ahead of the new text, and sends it to the model there, once; from then on it
+  replays in that message, still marked `recovered`.
+
+A turn is ready for steering once it has opened its transcript; a steer that arrives before that
+waits for it (or answers `promptRequired` if the turn ends first). Embedded hosts read pending
+input with `Conversation.PendingInput`; stored recovered input is a text block named
+`agent.RecoveredInputBlock`.
+
 Embedded hosts use the same mechanism: `agent.Run.Inject` (or the `chatrunner.Injector` that
 `Runner.Start`'s run implements) and the `InputInjected` event.
 

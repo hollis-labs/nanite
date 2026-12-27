@@ -111,6 +111,34 @@ func (f *fixture) closing(id, turn string) *fixture {
 		"text": "The turn reached its limit."})
 }
 
+// pending writes steering input the turn accepted (nanite.input.pending).
+func (f *fixture) pending(id, turn string) *fixture {
+	return f.side("nanite.input.pending", id, map[string]any{"turn_id": turn, "text": "steer " + id})
+}
+
+// steer writes the user message that stores pending inputs, id, listing
+// them as nanite_inputs.
+func (f *fixture) steer(id, turn string, inputs ...string) *fixture {
+	var blocks []map[string]any
+	for _, in := range inputs {
+		blocks = append(blocks, text("steer "+in))
+	}
+	return f.raw(map[string]any{"type": "user", "uuid": id, "parentUuid": nil, "sessionId": f.conv, "timestamp": f.at(),
+		"message": map[string]any{"role": "user", "content": blocks, "nanite_turn_id": turn, "nanite_inputs": inputs}})
+}
+
+// recoveredOwner writes the turn's opening message folding in inputs an
+// earlier turn accepted and never stored, ahead of what was said.
+func (f *fixture) recoveredOwner(turn string, inputs ...string) *fixture {
+	var blocks []map[string]any
+	for _, in := range inputs {
+		blocks = append(blocks, map[string]any{"type": "text", "name": "nanite.recovered_input", "text": "steer " + in})
+	}
+	blocks = append(blocks, text("hello"))
+	return f.raw(map[string]any{"type": "user", "uuid": "u-" + turn, "parentUuid": nil, "sessionId": f.conv, "timestamp": f.at(),
+		"message": map[string]any{"role": "user", "content": blocks, "nanite_turn_id": turn, "nanite_inputs": inputs}})
+}
+
 func (f *fixture) torn(partial string) *fixture { f.tail = partial; return f }
 
 func (f *fixture) bytes() []byte {
@@ -209,6 +237,14 @@ var fixtures = []struct {
 	}},
 	{"conflicting_turn_outcome", func() *fixture {
 		return newFixture().start("t1").owner("t1").say("a1", "t1").finish("t1", "completed").finish("t1", "failed")
+	}},
+	{"clean_steered", func() *fixture {
+		// Turn t1 takes s1 mid-turn; s2, accepted as t1 was interrupted, is
+		// folded into t2's opening message.
+		return newFixture().start("t1").owner("t1").pending("s1", "t1").
+			calls("a1", "t1", "c1").results("r1", "t1", "c1").steer("m1", "t1", "s1").say("a2", "t1").
+			pending("s2", "t1").interrupt("t1").finish("t1", "cancelled").
+			start("t2").recoveredOwner("t2", "s2").say("a3", "t2").finish("t2", "completed")
 	}},
 	{"illegal_second_owner_message", func() *fixture {
 		return newFixture().start("t1").owner("t1").message("user", "u2", "t1", text("again")).say("a1", "t1").finish("t1", "completed")

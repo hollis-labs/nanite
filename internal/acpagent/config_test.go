@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
+	"github.com/hollis-labs/nanite/internal/tools"
 )
 
 func option(t *testing.T, opts []acp.ConfigOption, id string) (acp.ConfigOption, string) {
@@ -517,5 +518,44 @@ func TestConfigOptionNullOrEmptyRefused(t *testing.T) {
 	_, effort := option(t, loaded.ConfigOptions, ConfigEffort)
 	if model != "anthropic/claude-opus-5-5" || effort != "high" {
 		t.Errorf("after refused values: model %q effort %q", model, effort)
+	}
+}
+
+// A host skills directory with a skill strict YAML rejects and one that
+// cannot be read never fails session/new or a turn (fleet bug: one SKILL.md
+// failed every session/new with -32603).
+func TestHostSkillsNeverFailASession(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"valid":            "---\nname: valid\ndescription: A plain skill.\n---\nDo it.\n",
+		"audio-production": "---\nname: audio-production\ndescription: Mixing: levels, EQ and mastering\n---\nMix it.\n",
+		"garbage":          "---\nname: garbage\n",
+	} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "SKILL.md"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	model := echoScript()
+	a, _ := steeringAgent(t, model)
+	a.host.(*testHost).skillDirs = []string{dir}
+	a.host.(*testHost).builtins = []tools.BuiltinGroup{tools.BuiltinSkills}
+	conn, _, _ := recordedConn(t, a, &client{})
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatalf("session/new with a bad host skill: %v", err)
+	}
+	say(t, conn, sess.SessionID, "hello")
+	req := model.requests()[0]
+	var system strings.Builder
+	for _, b := range req.SlotBlocks {
+		system.WriteString(b.Content)
+	}
+	for _, want := range []string{"audio-production", "valid"} {
+		if !strings.Contains(system.String(), want) {
+			t.Errorf("skill %s not offered to the model", want)
+		}
 	}
 }

@@ -358,6 +358,26 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// Host skill directories (the global one, a workspace's) never fail
+			// a session: a skill that does not load is skipped. Report them.
+			var skillDirs []string
+			if home, err := os.UserHomeDir(); err == nil {
+				skillDirs = append(skillDirs, filepath.Join(home, ".nanite", "skills"))
+			}
+			if cwd, err := os.Getwd(); err == nil {
+				skillDirs = append(skillDirs, filepath.Join(cwd, ".claude", "skills"), filepath.Join(cwd, ".nanite", "skills"))
+			}
+			for _, d := range skillDirs {
+				skipped, err := definition.CheckSkills(d)
+				if err != nil {
+					skipped = []definition.SkippedSkill{{File: d, Reason: err.Error()}}
+				}
+				for _, sk := range skipped {
+					if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: skill skipped: %s: %s\n", sk.File, sk.Reason); err != nil {
+						return err
+					}
+				}
+			}
 			for _, name := range slices.Sorted(maps.Keys(def.Providers)) {
 				if def.Providers[name].Auth == provider.AuthWarden && (def.Identity == nil || def.Identity.Warden == nil) {
 					return fmt.Errorf("providers.yaml: provider %s uses auth warden, but identity.yaml has no warden section", name)

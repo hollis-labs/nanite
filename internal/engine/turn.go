@@ -404,6 +404,11 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	if variantWarning != "" {
 		warnings = append(warnings, variantWarning)
 	}
+	for _, sk := range def.SkippedSkills {
+		// A skill that does not load never fails the turn: it is left out
+		// and said so (and logged, to standard error).
+		warnings = append(warnings, fmt.Sprintf("Skill %s did not load and is not offered: %s", sk.File, sk.Reason))
+	}
 	for i, warning := range warnings {
 		warnings[i] = e.scrub.Text(warning)
 		e.cfg.Logger.WarnContext(ctx, warnings[i])

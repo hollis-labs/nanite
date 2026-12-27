@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hollis-labs/nanite/internal/events"
+	"github.com/hollis-labs/nanite/internal/store"
 )
 
 // Run streams the events and tracks the outcome of an active turn.
@@ -33,10 +34,21 @@ type Run struct {
 	steps atomic.Int64
 
 	// input is what Inject queued for the turn to take before its next model
-	// request; inputClosed is set once the turn takes no more.
+	// request, each durable (inputLog) before Inject returned; inputClosed is
+	// set once the turn takes no more. inputReady closes once the turn can
+	// record input (openInput) or takes no more.
 	inputMu     sync.Mutex
-	input       []string
+	input       []queuedInput
 	inputClosed bool
+	inputLog    func(queuedInput) error
+	inputReady  chan struct{}
+	readyClosed bool
+}
+
+// queuedInput is one Inject: its pending input id, recorded before Inject
+// returned, and its text.
+type queuedInput struct {
+	id, text string
 }
 
 // ErrInputClosed is Inject's error once the turn takes no more input.
@@ -51,21 +63,61 @@ var ErrInputClosed = errors.New("engine: the turn takes no more input")
 // ErrInputClosed once the turn is ending, has ended or was cancelled: send the
 // text as a new turn instead. Each call is one InputInjected event when the
 // turn takes it.
+//
+// Accepted input is durable before Inject returns: one fsynced pending-input
+// record in the conversation's transcript. The message that stores it clears
+// it in the same record, so a crash at any point leaves it either stored or
+// pending, never both; pending input is folded into the conversation's next
+// turn (ahead of its text). Inject waits for the turn to open its transcript.
 func (r *Run) Inject(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("engine: empty input")
 	}
 	r.inputMu.Lock()
 	defer r.inputMu.Unlock()
+	for !r.inputClosed && r.inputLog == nil {
+		ready := r.readyChan()
+		r.inputMu.Unlock()
+		<-ready
+		r.inputMu.Lock()
+	}
 	if r.inputClosed {
 		return ErrInputClosed
 	}
-	r.input = append(r.input, text)
+	in := queuedInput{id: store.NewID(time.Now().UTC()), text: text}
+	if err := r.inputLog(in); err != nil {
+		return err
+	}
+	r.input = append(r.input, in)
 	return nil
 }
 
+// readyChan is inputReady, made on first use. The caller holds inputMu.
+func (r *Run) readyChan() chan struct{} {
+	if r.inputReady == nil {
+		r.inputReady = make(chan struct{})
+	}
+	return r.inputReady
+}
+
+// markReady wakes Injects waiting for the turn. The caller holds inputMu.
+func (r *Run) markReady() {
+	if !r.readyClosed {
+		close(r.readyChan())
+		r.readyClosed = true
+	}
+}
+
+// openInput lets Inject accept input, recording each with log first.
+func (r *Run) openInput(log func(queuedInput) error) {
+	r.inputMu.Lock()
+	defer r.inputMu.Unlock()
+	r.inputLog = log
+	r.markReady()
+}
+
 // takeInput returns the queued input and empties the queue.
-func (r *Run) takeInput() []string {
+func (r *Run) takeInput() []queuedInput {
 	r.inputMu.Lock()
 	defer r.inputMu.Unlock()
 	in := r.input
@@ -83,14 +135,16 @@ func (r *Run) endInput() bool {
 		return false
 	}
 	r.inputClosed = true
+	r.markReady()
 	return true
 }
 
 // closeInput closes the queue and returns what was left in it.
-func (r *Run) closeInput() []string {
+func (r *Run) closeInput() []queuedInput {
 	r.inputMu.Lock()
 	defer r.inputMu.Unlock()
 	r.inputClosed = true
+	r.markReady()
 	in := r.input
 	r.input = nil
 	return in
@@ -102,6 +156,7 @@ func (r *Run) sealInput() {
 	r.inputMu.Lock()
 	defer r.inputMu.Unlock()
 	r.inputClosed = true
+	r.markReady()
 }
 
 // ID returns the turn identifier shared by its events.

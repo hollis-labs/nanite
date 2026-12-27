@@ -520,7 +520,12 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	if err != nil {
 		return events.Result{}, err
 	}
-	defer func() { retErr = errors.Join(retErr, journal.Close()) }()
+	defer func() {
+		// Input accepted and not yet stored stays pending in the transcript;
+		// none is accepted once the journal is closed.
+		r.sealInput()
+		retErr = errors.Join(retErr, journal.Close())
+	}()
 	x.journal = journal
 	summary, history, parent, err := e.cfg.Store.ModelHistory(ctx, info.ID)
 	if err != nil {
@@ -544,6 +549,14 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 			return events.Result{}, err
 		}
 	}
+	// Input an earlier turn accepted and never stored (the process stopped
+	// first) goes in ahead of this turn's text, in the message that clears
+	// it. A resumed turn never starts by itself, so this is the next turn the
+	// owner or host starts.
+	recovered, err := e.recoveredInput(ctx, info.ID, r.id)
+	if err != nil {
+		return events.Result{}, err
+	}
 	now := time.Now().UTC()
 	record := store.Turn{ToolPolicy: toolpolicy.Encode(x.spawnPolicy), ToolPolicyVersion: 1, ID: r.id, UserMessageID: store.NewID(now), AgentDir: input.AgentDir, Headers: input.Headers}
 	if interrupted != nil {
@@ -555,6 +568,12 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		}
 		if len(resume.Missing) > 0 {
 			err = x.message("tool", resume.Missing)
+		}
+		if err == nil && len(recovered.Inputs) > 0 {
+			// The resumed turn's own message is stored: the input follows its
+			// last step, as steering would have.
+			recovered.ID, recovered.TurnID, recovered.CreatedAt = store.NewID(now), r.id, now
+			err = x.append(recovered)
 		}
 	} else {
 		if err := journal.StartTurn(record, now); err != nil {
@@ -569,6 +588,10 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 			// After what was said: a subtask's message still starts with its goal.
 			message.Blocks = append(message.Blocks, llmtypes.ContentBlock{Type: "text", Text: e.scrub.Text(hookContext)})
 		}
+		if len(recovered.Inputs) > 0 {
+			message.Blocks = append(recovered.Blocks, message.Blocks...)
+			message.Inputs = recovered.Inputs
+		}
 		if block, ok := e.turnContext(assembled); ok {
 			message.Blocks = append([]llmtypes.ContentBlock{block}, message.Blocks...)
 		}
@@ -576,6 +599,13 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		if err == nil {
 			x.addMessage(message)
 		}
+	}
+	if err == nil {
+		// From here the turn takes steering input, each durable before Inject
+		// returns.
+		r.openInput(func(in queuedInput) error {
+			return journal.RecordInput(store.PendingInput{ID: in.id, TurnID: r.id, Text: e.scrub.Text(in.text), CreatedAt: time.Now().UTC()})
+		})
 	}
 	// In-turn slots travel in the messages (this turn's or an earlier one);
 	// drop them from the window's accounting so compaction does not count
@@ -679,16 +709,44 @@ func (x *execution) halt(ctx context.Context, text string) error {
 	return nil
 }
 
+// RecoveredInputBlock is the Name of a text block carrying steering input an
+// earlier turn accepted and never stored (the process stopped first), folded
+// into a later turn's message ahead of its text. It is the person's words: a
+// replay shows it as theirs, marked recovered.
+const RecoveredInputBlock = "nanite.recovered_input"
+
+// recoveredInput is the message that folds in the conversation's pending
+// input from turns other than turn: a text block (RecoveredInputBlock) per
+// input, oldest first, and their IDs. It has no Inputs when none is pending.
+func (e *Engine) recoveredInput(ctx context.Context, conversation, turn string) (store.Message, error) {
+	pending, err := e.cfg.Store.PendingInputs(ctx, conversation)
+	if err != nil {
+		return store.Message{}, err
+	}
+	out := store.Message{Role: "user"}
+	for _, in := range pending {
+		if in.TurnID == turn {
+			continue // this turn's own queue stores it
+		}
+		out.Inputs = append(out.Inputs, in.ID)
+		out.Blocks = append(out.Blocks, llmtypes.ContentBlock{Type: "text", Name: RecoveredInputBlock, Text: e.scrub.Text(in.Text)})
+	}
+	return out, nil
+}
+
 // storeInput stores input injected into the turn (Run.Inject) as one user
 // message, a text block per injection, and reports each as InputInjected.
-func (x *execution) storeInput(ctx context.Context, in []string) error {
+// The message lists the inputs, which clears them from pending in the same
+// record.
+func (x *execution) storeInput(ctx context.Context, in []queuedInput) error {
 	if len(in) == 0 {
 		return nil
 	}
 	now := time.Now().UTC()
 	message := store.Message{ID: store.NewID(now), TurnID: x.run.id, Role: "user", CreatedAt: now}
-	for _, text := range in {
-		message.Blocks = append(message.Blocks, llmtypes.ContentBlock{Type: "text", Text: x.engine.scrub.Text(text)})
+	for _, q := range in {
+		message.Blocks = append(message.Blocks, llmtypes.ContentBlock{Type: "text", Text: x.engine.scrub.Text(q.text)})
+		message.Inputs = append(message.Inputs, q.id)
 	}
 	if err := x.append(message); err != nil {
 		return err

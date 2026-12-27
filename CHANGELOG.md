@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.23.6
+
+- **Durable steering (D9).** An `injected` answer to `_session/steering` (and a successful
+  `Run.Inject`) now means the input is in the transcript: one fsynced `nanite.input.pending`
+  record, with its id and turn, written before the answer. The message that stores it lists it
+  (`nanite_inputs`) and clears it in the same record. After a SIGKILL each input is stored or
+  pending, never both: session/load shows pending input once after the history, marked
+  `_meta.recovered: true`, without starting a turn, and the next prompt sends it to the model once,
+  ahead of its own text, in a text block named `agent.RecoveredInputBlock`. Real-process tests kill
+  `nanite acp` after the answer and before the turn takes the input, after the storing record and
+  before the index commits it, and across two resumes; each checks the replay and the model request
+  carry the input exactly once. New `Conversation.PendingInput`, `agent.PendingInput` and
+  `Message.Inputs`; index migration 11 (`pending_inputs`).
+- **Integrity check accepts stored steering.** A user message later in a turn that lists the inputs
+  it stores is steering, not a second person's message (`illegal_role_ordering`). Steering stored by
+  0.23.0 to 0.23.5 has no such list and is still reported unsafe when a check runs.
+
 ## 0.23.5
 
 - **Effort hints in providers.yaml (D1).** A provider or a `models` entry (now a name or

@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	core "github.com/hollis-labs/libs/core/store"
+	"github.com/hollis-labs/nanite/internal/crashpoint"
 	"github.com/hollis-labs/nanite/internal/transcript"
 )
 
@@ -23,7 +25,11 @@ type Turn struct {
 	Usage                                        json.RawMessage
 }
 
+// Journal appends to one conversation's transcript. It is safe for
+// concurrent use: a running turn appends while steering input (RecordInput)
+// arrives on another goroutine.
 type Journal struct {
+	mu           sync.Mutex
 	writer       *transcript.Writer
 	conversation string
 }
@@ -42,7 +48,19 @@ func (s *Store) OpenJournal(ctx context.Context, conversation string) (*Journal,
 	return &Journal{writer: writer, conversation: conversation}, nil
 }
 
-func (j *Journal) Close() error { return j.writer.Close() }
+func (j *Journal) Close() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.writer.Close()
+}
+
+// appendRecord writes one record: one line, fsynced, then projected.
+func (j *Journal) appendRecord(record json.RawMessage) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	_, err := j.writer.Append(record)
+	return err
+}
 
 func (j *Journal) sideband(kind, id string, at time.Time, payload any) error {
 	raw, err := json.Marshal(payload)
@@ -55,8 +73,7 @@ func (j *Journal) sideband(kind, id string, at time.Time, payload any) error {
 	if err != nil {
 		return err
 	}
-	_, err = j.writer.Append(record)
-	return err
+	return j.appendRecord(record)
 }
 
 func (s *Store) CreateConversation(ctx context.Context, c Conversation) error {
@@ -91,6 +108,56 @@ type messageBody struct {
 	NaniteTurnID      string          `json:"nanite_turn_id"`
 	ToolPolicy        json.RawMessage `json:"nanite_tool_policy,omitempty"`
 	ToolPolicyVersion int             `json:"nanite_tool_policy_version,omitempty"`
+	// Inputs are the pending inputs (RecordInput) the message stores: the
+	// one record both folds them in and clears them.
+	Inputs []string `json:"nanite_inputs,omitempty"`
+}
+
+// PendingInput is steering input a turn accepted, durable from before it was
+// acknowledged, and not yet stored as a message.
+type PendingInput struct {
+	// ID is the input's own id, which the message that stores it lists.
+	ID string
+	// TurnID is the turn it was given to.
+	TurnID    string
+	Text      string
+	CreatedAt time.Time
+}
+
+type pendingBody struct {
+	TurnID string `json:"turn_id"`
+	Text   string `json:"text"`
+}
+
+// RecordInput makes steering input durable (one fsynced record) before the
+// turn acknowledges it. It stays pending until a message lists its ID in
+// Message.Inputs; one left after a crash is PendingInputs.
+func (j *Journal) RecordInput(in PendingInput) error {
+	return j.sideband("nanite.input.pending", in.ID, in.CreatedAt, pendingBody{TurnID: in.TurnID, Text: in.Text})
+}
+
+// PendingInputs returns the conversation's input accepted and never stored,
+// oldest first.
+func (s *Store) PendingInputs(ctx context.Context, conversation string) ([]PendingInput, error) {
+	rows, err := s.db.Reader().QueryContext(ctx, `SELECT id,turn_id,text,created_at FROM pending_inputs
+ WHERE conversation_id=? ORDER BY seq`, conversation)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PendingInput
+	for rows.Next() {
+		var in PendingInput
+		var created string
+		if err := rows.Scan(&in.ID, &in.TurnID, &in.Text, &created); err != nil {
+			return nil, err
+		}
+		if in.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {
+			return nil, err
+		}
+		out = append(out, in)
+	}
+	return out, rows.Err()
 }
 
 func (j *Journal) AppendMessage(message Message, parent *string) error {
@@ -112,7 +179,7 @@ func (j *Journal) appendMessage(message Message, parent *string, turn *Turn) err
 	if role == "tool" {
 		role = "user"
 	}
-	payload := messageBody{Role: role, Content: blocks, NaniteTurnID: message.TurnID}
+	payload := messageBody{Role: role, Content: blocks, NaniteTurnID: message.TurnID, Inputs: message.Inputs}
 	if turn != nil {
 		payload.ToolPolicy = turn.ToolPolicy
 		payload.ToolPolicyVersion = turn.ToolPolicyVersion
@@ -127,8 +194,7 @@ func (j *Journal) appendMessage(message Message, parent *string, turn *Turn) err
 	if err != nil {
 		return err
 	}
-	_, err = j.writer.Append(record)
-	return err
+	return j.appendRecord(record)
 }
 
 func (s *Store) replay(ctx context.Context) error {
@@ -223,6 +289,16 @@ func projectEntry(ctx context.Context, tx core.Tx, conversation string, entry tr
 			}
 		}
 
+	case "nanite.input.pending":
+		var in pendingBody
+		if err := json.Unmarshal(record.Payload, &in); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO pending_inputs(id,conversation_id,turn_id,text,seq,created_at)
+  VALUES(?,?,?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM pending_inputs WHERE conversation_id=?),?) ON CONFLICT(id) DO NOTHING`,
+			record.UUID, conversation, in.TurnID, in.Text, conversation, format(record.Timestamp)); err != nil {
+			return err
+		}
 	case "nanite.turn.start", "nanite.turn.finish", "nanite.turn.interrupt", "nanite.turn.resume":
 		var turn Turn
 		if err := json.Unmarshal(record.Payload, &turn); err != nil {
@@ -298,6 +374,15 @@ func projectMessage(ctx context.Context, tx core.Tx, conversation, id string, at
 			if _, err := tx.ExecContext(ctx, "UPDATE conversations SET title=? WHERE id=? AND title=''", title, conversation); err != nil {
 				return err
 			}
+		}
+	}
+	// The message and the inputs it stores leave pending together.
+	if len(body.Inputs) > 0 {
+		crashpoint.Hit(crashpoint.FoldProjecting)
+	}
+	for _, in := range body.Inputs {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM pending_inputs WHERE id=? AND conversation_id=?", in, conversation); err != nil {
+			return err
 		}
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO messages(id,conversation_id,turn_id,seq,role,blocks_json,transcript_cursor,created_at)

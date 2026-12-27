@@ -112,6 +112,7 @@ func TestFixtureClassification(t *testing.T) {
 		"clean_compaction_kept_tool_step":   {integrity.Info, nil},
 		"clean_discarded":                   {integrity.Info, nil},
 		"clean_resumed":                     {integrity.Info, nil},
+		"clean_steered":                     {integrity.Info, nil},
 		"clean_notice_and_unknown_sideband": {integrity.Info, []integrity.Code{integrity.CodeUnknownSideband}},
 		"interrupted_running":               {integrity.Recoverable, []integrity.Code{integrity.CodeInterruptedTurn, integrity.CodeToolUseWithoutResult}},
 		"interrupted_marked":                {integrity.Recoverable, []integrity.Code{integrity.CodeInterruptedTurn, integrity.CodeToolUseWithoutResult}},

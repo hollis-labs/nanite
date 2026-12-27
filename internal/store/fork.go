@@ -158,7 +158,7 @@ func (j *Journal) copyPrefix(ctx context.Context, entries []transcript.Entry, th
 			if err != nil {
 				return err
 			}
-			if _, err := j.writer.Append(data); err != nil {
+			if err := j.appendRecord(data); err != nil {
 				return err
 			}
 			parent = &m.UUID

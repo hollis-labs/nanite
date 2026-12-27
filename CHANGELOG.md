@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.23.3
+
+- **Skipped skills are said at session/new** (G8). The fleet's `-32603 skills in …/.claude/skills`
+  came from `session/new`, which loads the definition (with the workspace's `.claude`, `.agents`
+  and `.nanite` skill directories) to build the ACP model options; since 0.23.1 that load skips a
+  bad skill, and it now also logs each skipped skill (file and reason) to standard error, once,
+  before any turn. A real `nanite acp` test drives that entry point; on 0.23.0 it fails with the
+  fleet's exact error.
+- **Docs**: the effort mapping states the final Chat Completions rule: `reasoning_effort: none` only
+  on tool turns of GPT-5.5 and later (G4).
+
 ## 0.23.2
 
 Review findings on 0.23.1 (Torque CW-20261227-0069, checklist 34238).

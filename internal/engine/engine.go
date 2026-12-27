@@ -182,18 +182,20 @@ type Engine struct {
 	// modes are root conversations' chosen permission modes (SetChoices).
 	modes liveModes
 	// choicesMu runs UpdateChoices one at a time.
-	choicesMu   sync.Mutex
-	stopCtx     context.Context
-	stopCancel  context.CancelFunc
-	daily       dailyBudget
-	stopped     bool
-	stopDone    chan struct{}
-	profileMu   sync.Mutex
-	profiles    map[string]*turnProfile
-	profileBase definition.Definition
-	cfg         Config
-	mu          sync.Mutex
-	active      map[string]*Run
+	choicesMu sync.Mutex
+	// skillWarnings are the skipped skills already logged (file and reason).
+	skillWarnings sync.Map
+	stopCtx       context.Context
+	stopCancel    context.CancelFunc
+	daily         dailyBudget
+	stopped       bool
+	stopDone      chan struct{}
+	profileMu     sync.Mutex
+	profiles      map[string]*turnProfile
+	profileBase   definition.Definition
+	cfg           Config
+	mu            sync.Mutex
+	active        map[string]*Run
 	// checking holds conversations an integrity check is reading, outside
 	// e.mu; nothing may write their transcript meanwhile (see busyLocked).
 	checking map[string]bool

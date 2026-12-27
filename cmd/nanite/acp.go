@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
-	"github.com/hollis-labs/libs/agent/agentdir"
 	"github.com/hollis-labs/nanite/agent"
 	"github.com/hollis-labs/nanite/chatrunner"
 	"github.com/hollis-labs/nanite/internal/acpagent"
+	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/workspace"
 	"github.com/hollis-labs/substrate/module"
 	"github.com/hollis-labs/substrate/modules/logging"
@@ -61,7 +61,7 @@ func runACP(ctx context.Context, dir string, dirGiven bool, args []string) error
 	defer restore()
 	h := &acpHost{stderr: os.Stderr}
 	if dirGiven {
-		if _, err := agentdir.Load(dir); err != nil {
+		if _, err := definition.LoadAgentDir(dir); err != nil {
 			return fmt.Errorf("load agent directory: %w", err)
 		}
 		h.agentDir = dir

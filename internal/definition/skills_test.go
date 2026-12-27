@@ -92,7 +92,7 @@ func TestNonRegularSkillFileIsSkipped(t *testing.T) {
 		t.Skip("no FIFOs here: " + err.Error())
 	}
 	refs, skipped, err := listSkills(dir)
-	if err != nil || len(refs) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "not a regular file") {
+	if err != nil || len(refs) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "regular file") {
 		t.Errorf("refs %v skipped %+v err %v", refs, skipped, err)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hollis-labs/libs/agent/agentdir"
 	"github.com/hollis-labs/nanite/internal/authored"
 	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/provider"
@@ -39,7 +38,7 @@ func authCommand(app *module.App, dir string) *cobra.Command {
 			}
 			st := authStatus{Provider: "anthropic", Model: firstNonEmpty(os.Getenv("NANITE_DEFAULT_MODEL"), "claude-sonnet-5-5"), Gateway: gw.BaseURL}
 			var named *provider.Spec
-			if _, err := agentdir.Load(dir); err == nil {
+			if _, err := definition.LoadAgentDir(dir); err == nil {
 				def, err := definition.Load(dir, "-")
 				if err != nil {
 					return err

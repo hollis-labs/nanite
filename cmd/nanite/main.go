@@ -14,9 +14,9 @@ import (
 	"github.com/hollis-labs/libs/core/panics"
 	"github.com/hollis-labs/libs/security/redact"
 
-	"github.com/hollis-labs/libs/agent/agentdir"
 	libpolicy "github.com/hollis-labs/libs/security/policy"
 	"github.com/hollis-labs/nanite/internal/control"
+	"github.com/hollis-labs/nanite/internal/definition"
 	nanitestore "github.com/hollis-labs/nanite/internal/store"
 	"github.com/hollis-labs/nanite/workspace"
 	"github.com/hollis-labs/substrate/boot"
@@ -103,7 +103,7 @@ func runArgs(ctx context.Context, argv []string) error {
 		if ws != nil {
 			agentDir = ws.home
 		}
-		if _, err := agentdir.Load(agentDir); err != nil {
+		if _, err := definition.LoadAgentDir(agentDir); err != nil {
 			return fmt.Errorf("load agent directory: %w", err)
 		}
 		dataDir = filepath.Join(agentDir, ".nanite")

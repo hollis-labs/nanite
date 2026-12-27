@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hollis-labs/libs/agent/agentdir"
 	"github.com/hollis-labs/libs/agent/steer"
 	"github.com/hollis-labs/nanite/internal/authored"
 	"github.com/hollis-labs/nanite/internal/definition"
@@ -211,7 +210,7 @@ func (e *Engine) loadProfile(dir string) (*turnProfile, error) {
 	if err := os.WriteFile(filepath.Join(tmp, "host.yaml"), []byte("kind: embedded\nlifetime: application\napplication_id: profile-check\n"), 0600); err != nil {
 		return nil, err
 	}
-	snap, err := agentdir.Load(tmp)
+	snap, err := definition.LoadAgentDir(tmp)
 	if err != nil {
 		return nil, err
 	}

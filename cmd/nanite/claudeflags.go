@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/hollis-labs/libs/agent/agentdir"
 	"github.com/hollis-labs/nanite/agent"
+	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/headless"
 	"github.com/hollis-labs/nanite/internal/hookengine"
 	"github.com/hollis-labs/substrate/module"
@@ -219,7 +219,7 @@ func (f *claudeFlags) apply(app *module.App, dir string, stderr io.Writer, o *ag
 	// The tool's server comes from --mcp-config, else the agent directory's .mcp.json.
 	servers := mcp
 	if _, ok := servers.Servers[promptServer(f.promptTool)]; !ok && !f.strictMCP {
-		if snap, err := agentdir.Load(dir); err == nil {
+		if snap, err := definition.LoadAgentDir(dir); err == nil {
 			servers = snap.MCP
 		}
 	}

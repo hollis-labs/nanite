@@ -41,34 +41,51 @@ type keyRef struct {
 	origin string
 }
 
-// validKeyRef reports whether ref is a key reference Nanite shows and
-// resolves: file://, keychain:// (keyring://) or env://. Anything else (a
-// key pasted where its reference belongs, say) is opaque: never shown,
-// logged or handed to a resolver whose error could echo it.
-func validKeyRef(ref string) bool {
+// keyRefSchemes are the reference schemes the secrets resolver serves:
+// file, env, keychain (keyring), op (1Password) and helper.
+var keyRefSchemes = map[string]bool{"file": true, "env": true, "keychain": true, "keyring": true, "op": true, "helper": true}
+
+// RedactedKeyRef is how a value that is not a key reference is shown.
+const RedactedKeyRef = "<redacted: not a key reference>"
+
+// DisplayKeyRef is how every key reference is shown, from any source (the
+// environment alias, the gateway variable, the configuration or
+// providers.yaml), in auth status, its JSON and errors: the scheme and path
+// of a reference in a scheme the resolver serves, nothing after a "?" or
+// "#", and RedactedKeyRef for anything else (a key pasted where its
+// reference belongs, say).
+func DisplayKeyRef(ref string) string {
 	r, err := secrets.ParseRef(ref)
-	if err != nil {
-		return false
+	if err != nil || !keyRefSchemes[r.Scheme] {
+		return RedactedKeyRef
 	}
-	switch r.Scheme {
-	case "file", "keychain", "keyring", "env":
-		return true
+	path := r.Key()
+	if r.Scheme == "file" && len(r.Path) == 1 {
+		path = r.Path[0]
 	}
-	return false
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
+	}
+	return r.Scheme + "://" + path
 }
 
-// shown is how a reference appears in Tried, Source and errors: itself when
-// valid, else only where it came from.
+// validKeyRef reports whether ref is a key reference Nanite resolves: one
+// DisplayKeyRef shows. Anything else is never resolved, used as a key or
+// shown.
+func validKeyRef(ref string) bool { return DisplayKeyRef(ref) != RedactedKeyRef }
+
+// shown is how a reference appears in Tried, Source and errors.
 func (k keyRef) shown() string {
 	if validKeyRef(k.ref) {
-		return k.ref
+		return DisplayKeyRef(k.ref)
 	}
-	return k.origin + " <redacted: not a key reference>"
+	return k.origin + " " + RedactedKeyRef
 }
 
-// invalid is the diagnostic for a reference that is not valid.
+// invalid is the error for a reference that is not valid: it names the
+// setting, never the value.
 func (k keyRef) invalid() error {
-	return fmt.Errorf("%s is not a valid key reference: want file:///path, keychain://... or env://NAME (the value is not shown)", k.origin)
+	return fmt.Errorf("%s is not a key reference (%s): want file:///path, keychain://..., env://NAME or op://...; the value is not shown and is never used as a key", k.origin, RedactedKeyRef)
 }
 
 // envKeyRef is provider's reference from KeyRefEnv, if set.

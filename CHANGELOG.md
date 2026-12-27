@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **One formatter for every key reference.** `auth status` (text and `--json`) and errors show a
+  key reference from any source (`NANITE_PROVIDER_KEY_REF_<PROVIDER>`, `NANITE_GATEWAY_KEY_REF`,
+  `nanite.gateway.key_ref`, a providers.yaml `key_ref`) only as the scheme and path of a reference
+  the resolver serves (`file`, `keychain`, `env`, `op`, `helper`), with nothing after `?` or `#`.
+  Anything else shows as `<redacted: not a key reference>` and is an error naming the setting:
+  resolution stops there instead of trying the next source, and the value is never used as a key.
+  `auth status --json` no longer escapes `<` and `>`.
+
 ## 0.23.0
 
 `nanite acp` as a full Tether ACP runtime (Torque CW-20261227-0069): steering, the `model` and

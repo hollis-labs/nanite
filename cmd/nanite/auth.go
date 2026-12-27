@@ -63,7 +63,9 @@ func authCommand(app *module.App, dir string) *cobra.Command {
 			st.LoggedIn, st.AuthMethod, st.Tried, st.Error = ks.Found, ks.Source, ks.Tried, ks.Error
 			out := cmd.OutOrStdout()
 			if asJSON {
-				return json.NewEncoder(out).Encode(st)
+				enc := json.NewEncoder(out)
+				enc.SetEscapeHTML(false) // "<redacted: not a key reference>" reads as written
+				return enc.Encode(st)
 			}
 			if st.LoggedIn {
 				_, err = fmt.Fprintf(out, "%s: key found (%s); model %s\n", st.Provider, st.AuthMethod, st.Model)

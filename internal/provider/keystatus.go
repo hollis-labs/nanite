@@ -37,12 +37,15 @@ func ResolveKey(ctx context.Context, provider string, gateway Gateway, resolver 
 	for _, k := range refs {
 		st.Tried = append(st.Tried, k.shown())
 		if !validKeyRef(k.ref) {
-			failures = append(failures, k.invalid())
-			continue
+			// A setting that holds no reference is an error, not a step to
+			// the next source: it is never used as a key.
+			err := fmt.Errorf("resolve %s provider key: %w", provider, k.invalid())
+			st.Error = err.Error()
+			return "", st, err
 		}
 		resolved, err := resolver.Resolve(ctx, k.ref)
 		if err == nil {
-			st.Found, st.Source = true, k.ref
+			st.Found, st.Source = true, DisplayKeyRef(k.ref)
 			return resolved.Secret.Reveal(), st, nil
 		}
 		failures = append(failures, err)
@@ -105,15 +108,15 @@ func walk(ctx context.Context, st KeyStatus, refs []keyRef, envName string, has 
 	for _, k := range refs {
 		st.Tried = append(st.Tried, k.shown())
 		if !validKeyRef(k.ref) {
-			failures = append(failures, k.invalid())
-			continue
+			st.Error = k.invalid().Error()
+			return st
 		}
 		ref := k.ref
 		found, checked, err := has(ctx, ref)
 		if found {
-			st.Found, st.Source = true, ref
+			st.Found, st.Source = true, DisplayKeyRef(ref)
 			if !checked {
-				st.Error = "not checked: reading " + ref + " could prompt"
+				st.Error = "not checked: reading " + DisplayKeyRef(ref) + " could prompt"
 			}
 			return st
 		}

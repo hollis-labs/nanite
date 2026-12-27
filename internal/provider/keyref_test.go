@@ -95,14 +95,37 @@ func TestKeyNotFoundNamesEnvOptions(t *testing.T) {
 	}
 }
 
+func TestDisplayKeyRef(t *testing.T) {
+	// #nosec G101 -- key references and marker strings, not credentials.
+	for ref, want := range map[string]string{
+		"file:///srv/seat/llm-gateway.key":         "file:///srv/seat/llm-gateway.key",
+		"keychain://nanite/provider/anthropic":     "keychain://nanite/provider/anthropic",
+		"env://SEAT_KEY_VARIABLE":                  "env://SEAT_KEY_VARIABLE",
+		"op://Fleet/gateway/credential":            "op://Fleet/gateway/credential",
+		"keychain://nanite/provider/x?q=MARKER-q1": "keychain://nanite/provider/x",
+		"file:///srv/k.token#MARKER-f2":            "file:///srv/k.token",
+		"PASTED-VALUE-MARKER-7f3a":                 RedactedKeyRef,
+		"https://example.test/MARKER-u3":           RedactedKeyRef,
+		"":                                         RedactedKeyRef,
+	} {
+		if got := DisplayKeyRef(ref); got != want {
+			t.Errorf("DisplayKeyRef(%q) = %q, want %q", ref, got, want)
+		}
+	}
+}
+
 // A value that is not a key reference (a key pasted where its reference
-// belongs) is never shown: not in Tried, Source or an error, from the
-// environment alias, the gateway reference or a providers.yaml key_ref.
-// The diagnostic names the setting instead.
+// belongs) is never shown, never resolved and never used as a key, from any
+// source: the environment alias, the gateway reference or a providers.yaml
+// key_ref. Resolution fails with a diagnostic that names the source, even
+// when a later source has a key.
 func TestInvalidKeyRefNeverShown(t *testing.T) {
 	secretstest.Install(t)
 	const marker = "PASTED-VALUE-MARKER-7f3a"
-	has := func(_ context.Context, ref string) (bool, bool, error) { return false, true, nil }
+	good := keyFile(t, "good.key", "fixture-value")
+	has := func(_ context.Context, ref string) (bool, bool, error) {
+		return strings.HasPrefix(ref, "file://"), true, nil
+	}
 	check := func(where string, texts ...string) {
 		t.Helper()
 		for _, s := range texts {
@@ -111,32 +134,43 @@ func TestInvalidKeyRefNeverShown(t *testing.T) {
 			}
 		}
 	}
-
-	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", marker)
-	_, st, err := ResolveKey(t.Context(), "anthropic", Gateway{KeyRef: marker}, nil)
-	if err == nil {
-		t.Fatal("a pasted value resolved")
+	for _, tc := range []struct {
+		name, origin string
+		alias        string
+		gateway      Gateway
+	}{
+		{"alias", "NANITE_PROVIDER_KEY_REF_ANTHROPIC", marker, Gateway{KeyRef: good}},
+		{"gateway", "gateway key reference", "", Gateway{KeyRef: marker}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", tc.alias)
+			key, st, err := ResolveKey(t.Context(), "anthropic", tc.gateway, nil)
+			if err == nil || key != "" || st.Found {
+				t.Fatalf("a pasted value resolved or was passed over: %q %+v %v", key, st, err)
+			}
+			check("ResolveKey", append(st.Tried, st.Source, st.Error, err.Error())...)
+			if !strings.Contains(err.Error(), tc.origin) || !strings.Contains(err.Error(), RedactedKeyRef) {
+				t.Errorf("error does not name %s: %v", tc.origin, err)
+			}
+			ks := KeyStatusFor(t.Context(), "anthropic", tc.gateway, has)
+			check("KeyStatusFor", append(ks.Tried, ks.Source, ks.Error)...)
+			if ks.Found || !strings.Contains(ks.Error, tc.origin) {
+				t.Errorf("status %+v", ks)
+			}
+		})
 	}
-	check("ResolveKey", append(st.Tried, st.Source, st.Error, err.Error())...)
-	for _, want := range []string{"NANITE_PROVIDER_KEY_REF_ANTHROPIC is not a valid key reference", "gateway key reference"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error does not say %q: %v", want, err)
-		}
-	}
-	ks := KeyStatusFor(t.Context(), "anthropic", Gateway{KeyRef: marker}, has)
-	check("KeyStatusFor", append(ks.Tried, ks.Source, ks.Error)...)
 
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "")
 	t.Setenv("NANITE_PROVIDER_KEY_REF_MY_GATEWAY", "")
 	ns := NamedKeyStatus(t.Context(), Spec{Name: "my-gateway", KeyRef: marker}, has)
 	check("NamedKeyStatus", append(ns.Tried, ns.Source, ns.Error)...)
-	if !strings.Contains(ns.Error, "key_ref of provider my-gateway") {
-		t.Errorf("named diagnostic %q", ns.Error)
+	if ns.Found || !strings.Contains(ns.Error, "key_ref of provider my-gateway") {
+		t.Errorf("named status %+v", ns)
 	}
 
-	// A valid reference is shown as it is.
-	ref := keyFile(t, "real.key", "fixture-value")
-	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", ref)
-	if _, st, err := ResolveKey(t.Context(), "anthropic", Gateway{}, nil); err != nil || st.Source != ref || st.Tried[0] != ref {
+	// A valid reference is shown as its scheme and path.
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", good)
+	if _, st, err := ResolveKey(t.Context(), "anthropic", Gateway{}, nil); err != nil || st.Source != good || st.Tried[0] != good {
 		t.Errorf("valid reference: %+v, %v", st, err)
 	}
 }

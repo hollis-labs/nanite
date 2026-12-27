@@ -200,8 +200,7 @@ func NewNamed(spec Spec, cfg Config) (llmcontracts.Provider, error) {
 		var failures []error
 		for _, k := range spec.keyRefs() {
 			if !validKeyRef(k.ref) {
-				failures = append(failures, k.invalid())
-				continue
+				return "", fmt.Errorf("resolve %s provider key: %w", spec.Name, k.invalid())
 			}
 			resolved, err := resolver.Resolve(ctx, k.ref)
 			if err == nil {

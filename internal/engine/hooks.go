@@ -71,7 +71,7 @@ func (e *Engine) hooksRun(l *hookLog) []string {
 // hookInput is the common part of every event's input. The session is the
 // root conversation.
 func (x *execution) hookInput(event hooks.Event) hooks.CommonInput {
-	return hooks.CommonInput{Event: event, SessionID: x.root.ID, Cwd: x.engine.cfg.Hooks.Cwd(), PermissionMode: hookengine.PermissionMode(x.mode)}
+	return hooks.CommonInput{Event: event, SessionID: x.root.ID, Cwd: x.engine.cfg.Hooks.Cwd(), PermissionMode: hookengine.PermissionMode(x.permissionMode())}
 }
 
 // fireHook runs event's hooks and records them in the turn's trace.
@@ -100,7 +100,7 @@ func failedClosed(out hookengine.Outcome) (string, bool) {
 func (x *execution) startHooks(ctx context.Context, text string, hasHistory bool) (string, error) {
 	var notes []string
 	if x.depth == 0 {
-		if x.engine.openHookSession(x.info.ID, x.mode) {
+		if x.engine.openHookSession(x.info.ID, x.permissionMode()) {
 			source := "startup"
 			if hasHistory {
 				source = "resume"
@@ -338,4 +338,13 @@ func (x *execution) allowPostToolHint() bool {
 	x.lastHint = time.Now()
 	x.manifest.HintsAdded++
 	return true
+}
+
+// permissionMode is the mode the next tool decision uses: the root
+// conversation's current choice, or the turn's authored mode.
+func (x *execution) permissionMode() string {
+	if x.modes != nil {
+		return x.modes.Mode()
+	}
+	return x.mode
 }

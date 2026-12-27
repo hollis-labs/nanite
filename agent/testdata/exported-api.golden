@@ -71,10 +71,13 @@ type ChoiceState = github.com/hollis-labs/nanite/internal/engine.ChoiceState str
   field Models []string
   field Effort string
   field Efforts []string
+  field Mode string
+  field Modes []string
   field Chosen github.com/hollis-labs/nanite/internal/engine.Choices
 type Choices = github.com/hollis-labs/nanite/internal/engine.Choices struct
   field Model string
   field Effort string
+  field PermissionMode string
 type Compacted = github.com/hollis-labs/nanite/internal/events.Compacted struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
   field Before int

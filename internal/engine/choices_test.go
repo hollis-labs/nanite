@@ -37,6 +37,9 @@ func TestSetChoicesValidates(t *testing.T) {
 	if err := e.SetChoices(t.Context(), id, Choices{Effort: "max"}); !errors.Is(err, ErrInvalidChoice) {
 		t.Errorf("effort max: %v", err)
 	}
+	if err := e.SetChoices(t.Context(), id, Choices{PermissionMode: "turbo"}); !errors.Is(err, ErrInvalidChoice) {
+		t.Errorf("mode turbo: %v", err)
+	}
 	if err := e.SetChoices(t.Context(), id, Choices{Model: "no-such-model"}); !errors.Is(err, ErrInvalidChoice) {
 		t.Errorf("unknown model: %v", err)
 	}
@@ -44,7 +47,7 @@ func TestSetChoicesValidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Chosen != (Choices{}) || st.Effort != "" {
+	if st.Chosen != (Choices{}) || st.Effort != "" || st.Mode != ModeDefault || len(st.Modes) != 4 {
 		t.Errorf("state after refused choices: %+v", st)
 	}
 	if err := e.SetChoices(t.Context(), id, Choices{Model: st.Model, Effort: EffortHigh}); err != nil {

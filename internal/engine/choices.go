@@ -20,6 +20,7 @@ import (
 const (
 	settingChoiceModel  = "runtime.model"
 	settingChoiceEffort = "runtime.effort"
+	settingChoiceMode   = "runtime.permission_mode"
 )
 
 // Reasoning effort levels. A model that takes an effort level natively
@@ -47,10 +48,12 @@ const minThinkingBudget = 1024
 var ErrInvalidChoice = errors.New("invalid runtime choice")
 
 // Choices are a conversation's runtime choices: the chat model and the
-// reasoning effort its turns use. "" leaves the agent's own.
+// reasoning effort its turns use, and the permission mode its tool calls
+// are decided in. "" leaves the agent's own.
 type Choices struct {
-	Model  string
-	Effort string
+	Model          string
+	Effort         string
+	PermissionMode string
 }
 
 // ChoiceState is what a conversation's turns will use and what may be
@@ -62,7 +65,11 @@ type ChoiceState struct {
 	Models  []string
 	Effort  string
 	Efforts []string
-	Chosen  Choices
+	// Mode is the permission mode the next tool decision uses; Modes lists
+	// them all.
+	Mode   string
+	Modes  []string
+	Chosen Choices
 }
 
 // knownModels are offered for a built-in provider besides the models the
@@ -82,7 +89,15 @@ func (e *Engine) Choices(ctx context.Context, conversation string) (ChoiceState,
 		return ChoiceState{}, err
 	}
 	sel, models := e.models(def)
-	st := ChoiceState{Model: sel.Model, Models: models, Effort: e.defaultEffort(), Efforts: slices.Clone(Efforts), Chosen: chosen}
+	mode, err := authoredMode(def.Snapshot.Profile.Permissions.Mode, def.Rules)
+	if err != nil {
+		return ChoiceState{}, err
+	}
+	st := ChoiceState{Model: sel.Model, Models: models, Effort: e.defaultEffort(), Efforts: slices.Clone(Efforts),
+		Mode: mode, Modes: slices.Clone(Modes), Chosen: chosen}
+	if chosen.PermissionMode != "" {
+		st.Mode = chosen.PermissionMode
+	}
 	if chosen.Model != "" {
 		st.Model = chosen.Model
 		if !slices.Contains(st.Models, chosen.Model) {
@@ -95,12 +110,17 @@ func (e *Engine) Choices(ctx context.Context, conversation string) (ChoiceState,
 	return st, nil
 }
 
-// SetChoices replaces a conversation's runtime choices. A model or effort
-// outside the offered values is ErrInvalidChoice and changes nothing. The
-// next turn uses them; a running turn keeps what it started with.
+// SetChoices replaces a conversation's runtime choices. A model, effort or
+// mode outside the offered values is ErrInvalidChoice and changes nothing.
+// The next turn uses the model and effort; a running turn keeps what it
+// started with. The permission mode applies from the next tool decision,
+// in a running turn too, and to the conversation's subtasks.
 func (e *Engine) SetChoices(ctx context.Context, conversation string, c Choices) error {
 	if _, err := e.cfg.Store.Conversation(ctx, conversation); err != nil {
 		return err
+	}
+	if c.PermissionMode != "" && !slices.Contains(Modes, c.PermissionMode) {
+		return fmt.Errorf("%w: permission mode %q (want one of %v)", ErrInvalidChoice, c.PermissionMode, Modes)
 	}
 	if c.Effort != "" && !slices.Contains(Efforts, c.Effort) {
 		return fmt.Errorf("%w: effort %q (want one of %v)", ErrInvalidChoice, c.Effort, Efforts)
@@ -125,6 +145,12 @@ func (e *Engine) SetChoices(ctx context.Context, conversation string, c Choices)
 		// Put the model back: a choice is set whole or not at all.
 		return errors.Join(err, e.cfg.Store.SetSetting(context.WithoutCancel(ctx), conversation, settingChoiceModel, prev.Model))
 	}
+	if err := e.cfg.Store.SetSetting(ctx, conversation, settingChoiceMode, c.PermissionMode); err != nil {
+		bg := context.WithoutCancel(ctx)
+		return errors.Join(err, e.cfg.Store.SetSetting(bg, conversation, settingChoiceModel, prev.Model),
+			e.cfg.Store.SetSetting(bg, conversation, settingChoiceEffort, prev.Effort))
+	}
+	e.modes.set(conversation, c.PermissionMode)
 	return nil
 }
 
@@ -135,6 +161,9 @@ func (e *Engine) chosen(ctx context.Context, conversation string) (Choices, erro
 		return Choices{}, err
 	}
 	if c.Effort, err = e.cfg.Store.Setting(ctx, conversation, settingChoiceEffort); err != nil {
+		return Choices{}, err
+	}
+	if c.PermissionMode, err = e.cfg.Store.Setting(ctx, conversation, settingChoiceMode); err != nil {
 		return Choices{}, err
 	}
 	return c, nil
@@ -190,6 +219,9 @@ func (e *Engine) models(def definition.Definition) (authored.Selection, []string
 // defaultEffort is the effort of a conversation that has chosen none: the
 // host's (Options.Effort), or "" (the model's default).
 func (e *Engine) defaultEffort() string { return e.cfg.Effort }
+
+// ValidMode reports whether mode is "" or one of Modes.
+func ValidMode(mode string) bool { return mode == "" || slices.Contains(Modes, mode) }
 
 // ValidEffort reports whether effort is "" or one of Efforts.
 func ValidEffort(effort string) bool { return effort == "" || slices.Contains(Efforts, effort) }

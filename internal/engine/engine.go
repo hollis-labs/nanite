@@ -179,6 +179,8 @@ type Config struct {
 }
 
 type Engine struct {
+	// modes are root conversations' chosen permission modes (SetChoices).
+	modes       liveModes
 	stopCtx     context.Context
 	stopCancel  context.CancelFunc
 	daily       dailyBudget

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **ACP session modes.** session/new, load and resume list `modes` (`default`, `accept-edits`,
+  `plan`, `yolo`, Nanite's permission modes) and `session/set_mode` sets the session's mode,
+  kept with the conversation and applied from the next tool decision, in a running turn and its
+  subtasks too, with a `current_mode_update`. Explicit permission denies hold in every mode,
+  `yolo` included. Embedders set it with `Choices.PermissionMode`. See
+  [session modes](docs/acp.md#session-modes).
 - **ACP config options `model` and `effort`.** session/new, load and resume list them, and
   `session/set_config_option` sets them for the session from its next turn; they persist with the
   conversation. Effort reaches Anthropic's adaptive-thinking models (Claude 4.6 and later) as

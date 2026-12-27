@@ -48,8 +48,8 @@ type Host interface {
 }
 
 // Agent is the acp.Agent. It also serves session/load, session/resume (with
-// replay), session/close, session/set_config_option (model and effort) and
-// steering (_session/steering).
+// replay), session/close, session/set_config_option (model and effort),
+// session/set_mode (the permission mode) and steering (_session/steering).
 type Agent struct {
 	host  Host
 	newID func() string // the session ids; tests replace store.NewID
@@ -119,6 +119,7 @@ var (
 	_ acp.SessionCloser      = (*Agent)(nil)
 	_ acp.Steerer            = (*Agent)(nil)
 	_ acp.ConfigOptionSetter = (*Agent)(nil)
+	_ acp.ModeSetter         = (*Agent)(nil)
 )
 
 // New returns an Agent over host.
@@ -174,14 +175,14 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 	if err != nil {
 		return acp.NewSessionResponse{}, err
 	}
-	return acp.NewSessionResponse{SessionID: id, ConfigOptions: st.config}, nil
+	return acp.NewSessionResponse{SessionID: id, ConfigOptions: st.config, Modes: st.modes}, nil
 }
 
 // LoadSession implements acp.SessionLoader: the session's transcript is
 // replayed before the answer.
 func (a *Agent) LoadSession(ctx context.Context, as *acp.Session, req acp.LoadSessionRequest) (acp.LoadSessionResponse, error) {
 	st, err := a.reattach(ctx, as, req.SessionID, req.Cwd, req.MCPServers, true)
-	return acp.LoadSessionResponse{ConfigOptions: st.config}, err
+	return acp.LoadSessionResponse{ConfigOptions: st.config, Modes: st.modes}, err
 }
 
 // ResumeSession implements acp.SessionResumer: the transcript is replayed only
@@ -189,7 +190,7 @@ func (a *Agent) LoadSession(ctx context.Context, as *acp.Session, req acp.LoadSe
 // replay is advertised or the connection is v2).
 func (a *Agent) ResumeSession(ctx context.Context, as *acp.Session, req acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
 	st, err := a.reattach(ctx, as, req.SessionID, req.Cwd, req.MCPServers, req.ReplayFrom != nil)
-	return acp.ResumeSessionResponse{ConfigOptions: st.config}, err
+	return acp.ResumeSessionResponse{ConfigOptions: st.config, Modes: st.modes}, err
 }
 
 func (a *Agent) reattach(ctx context.Context, as *acp.Session, id, cwd string, servers []acp.MCPServer, replay bool) (sessionState, error) {

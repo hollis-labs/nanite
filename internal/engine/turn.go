@@ -42,7 +42,10 @@ import (
 
 type execution struct {
 	// effort is the reasoning effort of the turn's model requests.
-	effort          string
+	effort string
+	// modes is policy under the root conversation's current permission
+	// mode; mode is the mode the turn started in.
+	modes           *modePDP
 	instructionDirs map[string]bool
 	hintMu          sync.Mutex
 	lastHint        time.Time
@@ -335,6 +338,16 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 			def.Runtime.MaxSteps = steps
 		}
 	}
+	// The root conversation's choices: its permission mode decides the
+	// turn's tool calls, a subtask's too (it is evaluated as the root), and
+	// a subtask reasons with the root's effort.
+	rootChosen := chosen
+	if depth > 0 {
+		if rootChosen, err = e.chosen(ctx, root.ID); err != nil {
+			return events.Result{}, err
+		}
+	}
+	modes := newModePDP(e, root.ID, pdp.Mode(), rootChosen.PermissionMode, def.Rules, pdp)
 	use := authored.UseChat
 	if info.ParentID != "" {
 		use = authored.UseSubtask
@@ -425,15 +438,15 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		skillListing = "" // Without the skill tools a listing would name things the agent cannot load.
 	}
 	base := e.turnBase(def, variant.Name)
-	assembled, err := e.assemble(ctx, input, slots.TurnInfo{ConversationID: info.ID, TurnID: r.id, UserText: input.Text, Role: info.Role, Provider: sel.Provider, Model: sel.Model}, def, base, state, prev, skillListing, variant.Prompt, pdp.Mode(), warnings, pending)
+	assembled, err := e.assemble(ctx, input, slots.TurnInfo{ConversationID: info.ID, TurnID: r.id, UserText: input.Text, Role: info.Role, Provider: sel.Provider, Model: sel.Model}, def, base, state, prev, skillListing, variant.Prompt, modes.Mode(), warnings, pending)
 	if err != nil {
 		return events.Result{}, err
 	}
 	e.warnCuts(ctx, info.ID, assembled.Report)
-	x := &execution{toolPolicy: policyFrom(ctx), engine: e, run: r, info: info, definition: def, provider: model, assembled: assembled, policy: pdp, loop: loopdetect.New(),
+	x := &execution{toolPolicy: policyFrom(ctx), engine: e, run: r, info: info, definition: def, provider: model, assembled: assembled, policy: modes, modes: modes, loop: loopdetect.New(),
 		summaryProvider: summaryProvider, summaryModel: summaryModel,
 		variants: variants, variant: variant, chain: chain, depth: depth, root: root, lineage: lineage, source: input.Source, toolPkgs: toolPkgs,
-		mode: pdp.Mode(), hooks: &tr.hooks}
+		mode: modes.Mode(), hooks: &tr.hooks}
 	if depth > 0 {
 		// The title's goal was scrubbed when the child was created.
 		x.origin = &permission.SubtaskOrigin{ChildID: info.ID, Variant: variant.Name, Goal: strings.TrimPrefix(info.Title, subtaskTitlePrefix),
@@ -445,12 +458,8 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	x.shared = sharedBudget(ctx, depth, e.cfg.TurnTokenBudget)
 	// Effort is the root conversation's: its subtasks reason as it does.
 	x.effort = e.defaultEffort()
-	if depth == 0 {
-		if chosen.Effort != "" {
-			x.effort = chosen.Effort
-		}
-	} else if rootChoice, err := e.chosen(ctx, root.ID); err == nil && rootChoice.Effort != "" {
-		x.effort = rootChoice.Effort
+	if rootChosen.Effort != "" {
+		x.effort = rootChosen.Effort
 	}
 	tr.x = x
 	x.initManifest(base.info, tr.rec.Provider, tr.rec.Model, catalog, steerOut)

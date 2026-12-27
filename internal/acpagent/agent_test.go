@@ -21,6 +21,7 @@ import (
 	"github.com/hollis-labs/libs/llm/core/llmtypes"
 	"github.com/hollis-labs/nanite/chatrunner"
 	"github.com/hollis-labs/nanite/internal/provider/fake"
+	"github.com/hollis-labs/nanite/internal/tools"
 )
 
 // echoModel answers every request "ok: <the last user text>".
@@ -52,6 +53,10 @@ type testHost struct {
 	dir   string
 	opens atomic.Int32
 	model llmcontracts.Provider // echoModel when nil
+	tools []tools.Tool          // host tools the agent is offered
+	// builtins are Nanite's tool groups it is offered (none when nil: the
+	// test profile is embedded).
+	builtins []tools.BuiltinGroup
 }
 
 func newTestHost(t testing.TB, root string) *testHost {
@@ -81,7 +86,16 @@ func (h *testHost) Open(ctx context.Context, id, cwd string, _ []acp.MCPServer, 
 		model = h.model
 	}
 	o.Agent.Dir, o.Agent.WorkDir, o.Agent.Provider, o.Agent.GlobalSkillsDir = h.dir, cwd, model, "-"
-	return chatrunner.Open(ctx, o)
+	o.Agent.Builtins = h.builtins
+	r, err := chatrunner.Open(ctx, o)
+	if err != nil || len(h.tools) == 0 {
+		return r, err
+	}
+	if err := r.Agent().Tools().SetGroup("test", h.tools...); err != nil {
+		_ = r.Close()
+		return nil, err
+	}
+	return r, nil
 }
 
 func counter() func() string {

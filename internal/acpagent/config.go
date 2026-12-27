@@ -89,9 +89,10 @@ func conversationOf(ctx context.Context, r *chatrunner.Runner, id string) (choic
 }
 
 // sessionState is what session/new, load and resume answer with besides
-// the id: the config options.
+// the id: the config options and the modes.
 type sessionState struct {
 	config []acp.ConfigOption
+	modes  *acp.SessionModeState
 }
 
 func stateOf(ctx context.Context, c choicer) (sessionState, error) {
@@ -99,7 +100,57 @@ func stateOf(ctx context.Context, c choicer) (sessionState, error) {
 	if err != nil {
 		return sessionState{}, err
 	}
-	return sessionState{config: configOptions(st)}, nil
+	return sessionState{config: configOptions(st), modes: modeState(st)}, nil
+}
+
+// The session modes are Nanite's permission modes; their ids are fixed.
+var modeInfo = map[string]acp.SessionMode{
+	engine.ModeDefault: {ID: engine.ModeDefault, Name: "Default",
+		Description: "File edits and destructive tools ask first (session/request_permission); other tools run"},
+	engine.ModeAcceptEdits: {ID: engine.ModeAcceptEdits, Name: "Accept edits",
+		Description: "File edits run without asking; destructive tools and other writes ask first"},
+	engine.ModePlan: {ID: engine.ModePlan, Name: "Plan",
+		Description: "Read-only: any tool that is not read-only is refused"},
+	engine.ModeYolo: {ID: engine.ModeYolo, Name: "Yolo",
+		Description: "Every tool runs without asking, except what the agent's rules deny"},
+}
+
+func modeState(st engine.ChoiceState) *acp.SessionModeState {
+	out := &acp.SessionModeState{CurrentModeID: st.Mode}
+	for _, m := range st.Modes {
+		out.AvailableModes = append(out.AvailableModes, modeInfo[m])
+	}
+	return out
+}
+
+// SetMode implements acp.ModeSetter: the session's permission mode, kept
+// with the conversation, from the next tool decision (in a running turn
+// too). An unknown mode is -32602. It sends current_mode_update.
+func (a *Agent) SetMode(ctx context.Context, as *acp.Session, modeID string) error {
+	if _, ok := modeInfo[modeID]; !ok {
+		return acp.ErrInvalidParams("unknown mode " + modeID)
+	}
+	s, err := a.session(as.ID())
+	if err != nil {
+		return err
+	}
+	c, err := a.conversation(ctx, s)
+	if err != nil {
+		return err
+	}
+	st, err := c.Choices(ctx)
+	if err != nil {
+		return err
+	}
+	chosen := st.Chosen
+	chosen.PermissionMode = modeID
+	if err := c.SetChoices(ctx, chosen); err != nil {
+		if errors.Is(err, engine.ErrInvalidChoice) {
+			return acp.ErrInvalidParams(err.Error())
+		}
+		return err
+	}
+	return as.Update(ctx, acp.CurrentMode(modeID))
 }
 
 // SetConfigOption implements acp.ConfigOptionSetter: model or effort, from

@@ -150,9 +150,9 @@ Embedded hosts use the same mechanism: `agent.Run.Inject` (or the `chatrunner.In
 
 The agent's own permission rules and mode decide which calls ask (`permissions.yaml`, the
 project's `.nanite/settings.json`, `host.yaml`'s `permissions.mode`), as do PreToolUse hooks that
-answer `ask` ([hooks](hooks.md)). Nothing here changes them,
-and `nanite acp` never runs in `yolo` unless that configuration says so. A call that asks is put to
-the client with `session/request_permission`:
+answer `ask` ([hooks](hooks.md)). The client may choose another mode for the session (session
+modes, below); nothing else here changes them. A call that asks is put to the client with
+`session/request_permission`:
 
 | Option | Kind | Nanite's answer |
 | --- | --- | --- |
@@ -161,3 +161,29 @@ the client with `session/request_permission`:
 | Reject | `reject_once` | deny |
 
 A cancelled request (the turn was cancelled) denies the call.
+
+## Session modes
+
+session/new, session/load and session/resume answer with `modes`: Nanite's permission modes,
+whose ids are fixed. `currentModeId` is the session's own choice, or else the agent's mode (its
+configuration's, `default` when it sets none).
+
+| id | Tool calls with no rule of their own |
+| --- | --- |
+| `default` | read-only and other non-destructive tools run; file edits (`write_file`, `edit_file`) and destructive tools ask |
+| `accept-edits` | file edits run; destructive tools and other writes ask |
+| `plan` | read-only tools run; every other tool is refused |
+| `yolo` | every tool runs without asking |
+
+`session/set_mode` sets the session's mode. It is kept with the conversation (session/load and
+resume show it), applies from the next tool decision, inside a running turn too, and to the
+session's subtasks, which are decided as their root. A `current_mode_update` is sent. An unknown
+mode is error `-32602`.
+
+In every mode the agent's rules come first: a call a rule denies is refused, in `yolo` too, and a
+rule's `ask` asks (except in `yolo` and `plan`, whose own decision follows the denies). A
+PreToolUse hook's `ask` still asks in any mode. `yolo` is the client's choice for that session
+only; `nanite acp` starts every session in the agent's configured mode.
+
+The mode is not also offered as a `mode` config option. ACP lets an agent offer either; Nanite
+offers session modes, the ids Tether's adapter uses, so that the mode has one source of truth.

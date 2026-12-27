@@ -246,8 +246,30 @@ var fixtures = []struct {
 			pending("s2", "t1").interrupt("t1").finish("t1", "cancelled").
 			start("t2").recoveredOwner("t2", "s2").say("a3", "t2").finish("t2", "completed")
 	}},
+	{"clean_legacy_steer", func() *fixture {
+		// As Nanite 0.23.0 to 0.23.5 stored a steer: plain text after the
+		// tool results, no input ids (K1).
+		return newFixture().start("t1").owner("t1").calls("a1", "t1", "c1").results("r1", "t1", "c1").
+			message("user", "s1", "t1", text("also check the tests")).say("a2", "t1").finish("t1", "completed")
+	}},
 	{"illegal_second_owner_message", func() *fixture {
-		return newFixture().start("t1").owner("t1").message("user", "u2", "t1", text("again")).say("a1", "t1").finish("t1", "completed")
+		// A text message while a tool call waits for its result: no turn
+		// ever stored a steer there.
+		return newFixture().start("t1").owner("t1").calls("a1", "t1", "c1").message("user", "u2", "t1", text("again")).
+			results("r1", "t1", "c1").say("a2", "t1").finish("t1", "completed")
+	}},
+	{"illegal_steer_with_tool_result", func() *fixture {
+		// A later user message carrying a tool result is a tool message, and
+		// one answering no call stays unsafe.
+		return newFixture().start("t1").owner("t1").say("a1", "t1").
+			message("user", "u2", "t1", text("again"), map[string]any{"type": "tool_result", "tool_use_id": "c9", "content": "ok"}).
+			say("a2", "t1").finish("t1", "completed")
+	}},
+	{"illegal_named_second_message", func() *fixture {
+		// A named block is never a steer (K1 takes plain text only).
+		return newFixture().start("t1").owner("t1").say("a1", "t1").
+			message("user", "u2", "t1", map[string]any{"type": "text", "name": "nanite.turn_context", "text": "ctx"}).
+			say("a2", "t1").finish("t1", "completed")
 	}},
 	{"illegal_closing_while_pending", func() *fixture {
 		return newFixture().start("t1").owner("t1").calls("a1", "t1", "c1").closing("n1", "t1").results("r1", "t1", "c1").

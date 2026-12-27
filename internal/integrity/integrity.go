@@ -126,6 +126,7 @@ const (
 	CodeMessageAfterOutcome      Code = "message_after_outcome"      // a message was written after its turn finished
 	CodeMessageWithoutTurn       Code = "message_without_turn"       // a message names no turn
 	CodeIllegalRoleOrdering      Code = "illegal_role_ordering"      // roles out of the order a turn writes them
+	CodeLegacySteerAccepted      Code = "legacy_steer_accepted"      // a steer stored by 0.23.0 to 0.23.5, without input ids (Info)
 	CodeToolUseWithoutResult     Code = "tool_use_without_result"    // a tool call has no result
 	CodeOrphanToolResult         Code = "orphan_tool_result"         // a tool result answers no open call of its turn
 	CodeDuplicateToolResult      Code = "duplicate_tool_result"      // a tool call has more than one result

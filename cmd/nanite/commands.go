@@ -151,7 +151,7 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 	root := cli.Root(app)
 	stopCmd := &cobra.Command{Use: "stop --all", Short: "Cancel all work in the running agent; reopen it to accept work again", Args: cobra.NoArgs}
 	stopCmd.Flags().Bool("all", false, "Stop all turns, subtasks and background jobs")
-	root.AddCommand(stopCmd, toolsCommand(dir), agentsCommand(), authCommand(app, dir))
+	root.AddCommand(stopCmd, acpCommand(), toolsCommand(dir), agentsCommand(), authCommand(app, dir))
 	root.Version = naniteVersion()
 	root.SetVersionTemplate("{{.Version}} (Nanite)\n")
 	root.SilenceUsage = true

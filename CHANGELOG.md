@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Seat credentials from the environment.** `NANITE_PROVIDER_KEY_REF_<PROVIDER>` (for example
+  `NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///srv/seat/llm.token`) names a provider's key reference
+  and is tried before the gateway reference, the configuration file and the keychain, so a seat
+  with a private `HOME` needs only its environment. `NANITE_GATEWAY_*` work as before. A key that
+  cannot be found is an error that names these options (never a value). `nanite --help` lists
+  `acp`. [Running in a Tether seat](docs/acp.md#running-in-a-tether-seat) documents the command,
+  state directory and credential recipes.
 - **ACP session modes.** session/new, load and resume list `modes` (`default`, `accept-edits`,
   `plan`, `yolo`, Nanite's permission modes) and `session/set_mode` sets the session's mode,
   kept with the conversation and applied from the next tool decision, in a running turn and its

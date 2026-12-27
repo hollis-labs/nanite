@@ -13,6 +13,107 @@ nanite acp -C ./my-agent   # every session runs this agent directory, in the ses
 
 Standard output carries only protocol frames. Logs and warnings go to standard error.
 
+## Running in a Tether seat
+
+A Tether or Cerberus seat runs `nanite acp` as its ACP agent. Everything it needs comes from the
+command line and the environment the seat passes; nothing below needs Nanite's code.
+
+### Command line
+
+```json
+["/home/<user>/.local/bin/nanite", "acp"]
+```
+
+Give the binary's absolute path: a seat may run with a private `HOME`, where `~` names another
+directory. Without `-C`, each session's `cwd` decides what runs (the table below): a workspace runs
+the Nanite home's agent. Add `"-C", "<agent-directory>"` only when every session of the seat must
+run one agent directory (its own `agent.md`, permissions and providers), whatever the cwd.
+`nanite --help` lists `acp`; `nanite acp --help` prints its usage.
+
+### State
+
+The Nanite home is `$NANITE_HOME`, default `$HOME/.nanite`. The first run sets it up (`agent.md`,
+`host.yaml`) and says so on standard error. A session in a workspace keeps its state in
+`$NANITE_HOME/projects/<workspace>/<session id>/` (`nanite.db`, `transcripts/`, `traces/`), where
+`<workspace>` is the cwd's absolute path with each `/` made `-`. A seat whose `HOME` is private
+per workspace gets a fresh home each time; set `NANITE_HOME` to one directory the seat keeps when
+sessions should be loaded and resumed later.
+
+### Credentials
+
+A built-in provider's key (`anthropic`, `openai`) is looked for in this order; the first found
+is used:
+
+1. `NANITE_PROVIDER_KEY_REF_<PROVIDER>`: a key reference, such as
+   `NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///srv/seat/llm.token`. `<PROVIDER>` is the provider
+   name in upper case, other characters than letters and digits made `_` (a providers.yaml
+   provider `my-gateway` is `NANITE_PROVIDER_KEY_REF_MY_GATEWAY`, tried before its `key_ref`).
+2. `NANITE_GATEWAY_KEY_REF`, else `nanite.gateway.key_ref` in the configuration file
+   (`$XDG_CONFIG_HOME/nanite/nanite.yaml`, default `~/.config/nanite/nanite.yaml`, or the file
+   `NANITE_CONFIG` names).
+3. `keychain://nanite/provider/<provider>`: the macOS keychain. Linux hosts have no keychain
+   backend here.
+4. With `NANITE_PROVIDER_KEY_ENV=1` only: `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`.
+
+`NANITE_GATEWAY_URL` sends requests to another base URL (a gateway, or the provider's own, such
+as `https://api.anthropic.com`; for `openai` include `/v1`); it does not change where the key comes
+from.
+
+A private `HOME` or `XDG_CONFIG_HOME` hides the configuration file and the keychain entry, and
+then the first turn fails with `resolve anthropic provider key: … not_found:
+keychain://nanite/provider/anthropic (set NANITE_PROVIDER_KEY_REF_ANTHROPIC=…, or …)`. Use one of
+these environment-only recipes:
+
+| Recipe | Environment | Notes |
+| --- | --- | --- |
+| Key reference (preferred) | `NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///<abs>/llm.token` | No secret in the environment. This version on. |
+| Gateway key reference | `NANITE_GATEWAY_URL=https://api.anthropic.com` and `NANITE_GATEWAY_KEY_REF=file:///<abs>/llm.token` | The same, and works on v0.22.0 too. Use your gateway's URL for a gateway. |
+| Key in the environment | `NANITE_PROVIDER_KEY_ENV=1` and `ANTHROPIC_API_KEY=…` | Puts the secret in the seat's environment; use only where no key file can be provided. |
+
+A `file://` key file must be an absolute path (not `~/`, which a private `HOME` moves), a regular
+file owned by the user the seat runs as, mode `0600` or tighter, not empty, and not reached
+through a symbolic link that leads outside the user's home (on macOS write `/private/var/...`,
+not `/var/...`). The file holds the key only; Nanite never prints it, and errors name the path
+and the rule that failed, never the contents.
+
+`auth: warden` (short-lived tokens for the `llm-gateway` audience, [agent-directory.md](agent-directory.md#identity-and-warden-auth))
+needs a Warden identity enrolled for each seat (`identity.yaml` in the agent directory) and a
+gateway that accepts those tokens. It has not been verified for fleet seats as of 2026-12-27, so
+it is not the recommended setup yet.
+
+### What the seat passes
+
+- The credential recipe above (one of them).
+- `NANITE_HOME`, when sessions should outlive the seat's `HOME`.
+- `NANITE_GATEWAY_URL`, for a gateway.
+
+Nothing else is required. Check the same environment before the first session; `auth status`
+never shows the key:
+
+```sh
+env NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///srv/seat/llm.token nanite auth status
+# anthropic: key found (file:///srv/seat/llm.token); model claude-sonnet-5-5
+nanite auth status --json   # {"loggedIn":true,...}; exit status 0 either way
+```
+
+Without a key it prints `no key found (tried [...])`, exits non-zero and names the options above.
+
+On 2026-12-27 all ten Linux fleet installs of v0.22.0, and the fabric-managed build, reported
+`no key found`: a fleet seat answers no prompt until one of the recipes is set up.
+
+To check a seat setup from scratch, with a fresh `HOME` and `XDG_CONFIG_HOME` and the environment
+alone:
+
+```sh
+seat=$(mktemp -d)
+mkdir -p "$seat/home" "$seat/xdg" "$seat/work" && cd "$seat/work"
+env -i PATH="$PATH" HOME="$seat/home" XDG_CONFIG_HOME="$seat/xdg" \
+  NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///<abs>/llm.token nanite auth status
+```
+
+Then start `nanite acp` with the same environment and send initialize, session/new (with
+`"cwd"` the work directory) and a session/prompt: the turn answers with `stopReason: end_turn`.
+
 ## Which agent a session runs
 
 The client gives each session a `cwd` (session/new, session/load, session/resume). Nanite places

@@ -182,15 +182,15 @@ func NewNamed(spec Spec, cfg Config) (llmcontracts.Provider, error) {
 		resolver = secrets.New()
 	}
 	load := func(ctx context.Context) (string, error) {
-		ref := spec.KeyRef
-		if ref == "" {
-			ref = "keychain://nanite/provider/" + spec.Name
-		}
-		resolved, err := resolver.Resolve(ctx, ref)
-		if err == nil {
-			value := resolved.Secret.Reveal()
-			cfg.Redactor.Add("provider key", value)
-			return value, nil
+		var failures []error
+		for _, ref := range spec.keyRefs() {
+			resolved, err := resolver.Resolve(ctx, ref)
+			if err == nil {
+				value := resolved.Secret.Reveal()
+				cfg.Redactor.Add("provider key", value)
+				return value, nil
+			}
+			failures = append(failures, err)
 		}
 		if spec.KeyEnv != "" && os.Getenv("NANITE_PROVIDER_KEY_ENV") == "1" {
 			if value := os.Getenv(spec.KeyEnv); value != "" {
@@ -198,7 +198,7 @@ func NewNamed(spec Spec, cfg Config) (llmcontracts.Provider, error) {
 				return value, nil
 			}
 		}
-		return "", fmt.Errorf("resolve %s provider key: %w", spec.Name, errors.Join(err))
+		return "", fmt.Errorf("resolve %s provider key: %w (%s)", spec.Name, errors.Join(failures...), KeyHelp(spec.Name, spec.KeyEnv))
 	}
 	settings := spec.settings()
 	keyless := spec.Auth == AuthNone
@@ -236,4 +236,19 @@ func NewNamed(spec Spec, cfg Config) (llmcontracts.Provider, error) {
 		}
 		return client, nil
 	}
+}
+
+// keyRefs are the references the provider's key is looked for at, in
+// order: NANITE_PROVIDER_KEY_REF_<NAME>, then key_ref (else
+// keychain://nanite/provider/<name>).
+func (spec Spec) keyRefs() []string {
+	var refs []string
+	if ref := envKeyRef(spec.Name); ref != "" {
+		refs = append(refs, ref)
+	}
+	ref := spec.KeyRef
+	if ref == "" {
+		ref = "keychain://nanite/provider/" + spec.Name
+	}
+	return append(refs, ref)
 }

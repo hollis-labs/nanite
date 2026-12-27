@@ -129,7 +129,7 @@ func configIndependent(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "version", "--version", "-v", "init", "validate", "help", "completion", "stop", "tools", "agents":
+	case "version", "--version", "-v", "init", "validate", "help", "completion", "stop", "tools", "agents", "acp":
 		return true
 	default:
 		return false

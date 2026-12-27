@@ -22,19 +22,17 @@ type KeyStatus struct {
 	Error string   `json:"error,omitempty"`
 }
 
-// ResolveKey finds a built-in provider's key as a request would: the gateway key reference, then
-// keychain://nanite/provider/<provider>, then (with NANITE_PROVIDER_KEY_ENV=1) ANTHROPIC_API_KEY or
-// OPENAI_API_KEY. It returns the key and where it came from.
+// ResolveKey finds a built-in provider's key as a request would: the reference in
+// NANITE_PROVIDER_KEY_REF_<PROVIDER> (KeyRefEnv), then the gateway key reference
+// (NANITE_GATEWAY_KEY_REF over nanite.gateway.key_ref), then keychain://nanite/provider/<provider>,
+// then (with NANITE_PROVIDER_KEY_ENV=1) ANTHROPIC_API_KEY or OPENAI_API_KEY. It returns the key and
+// where it came from. Not finding it is an error that names these options.
 func ResolveKey(ctx context.Context, provider string, gateway Gateway, resolver *secrets.Resolver) (string, KeyStatus, error) {
 	if resolver == nil {
 		resolver = secrets.New()
 	}
 	st := KeyStatus{Provider: provider, Tried: []string{}}
-	var refs []string
-	if gateway.KeyRef != "" {
-		refs = append(refs, gateway.KeyRef)
-	}
-	refs = append(refs, "keychain://nanite/provider/"+provider)
+	refs := builtinRefs(provider, gateway)
 	var failures []error
 	for _, ref := range refs {
 		st.Tried = append(st.Tried, ref)
@@ -49,17 +47,14 @@ func ResolveKey(ctx context.Context, provider string, gateway Gateway, resolver 
 		}
 	}
 	if os.Getenv("NANITE_PROVIDER_KEY_ENV") == "1" {
-		name := "ANTHROPIC_API_KEY"
-		if provider == "openai" {
-			name = "OPENAI_API_KEY"
-		}
+		name := builtinKeyEnv(provider)
 		st.Tried = append(st.Tried, "env:"+name)
 		if value := os.Getenv(name); value != "" {
 			st.Found, st.Source = true, "env:"+name
 			return value, st, nil
 		}
 	}
-	err := fmt.Errorf("resolve %s provider key: %w", provider, errors.Join(failures...))
+	err := fmt.Errorf("resolve %s provider key: %w (%s)", provider, errors.Join(failures...), KeyHelp(provider, builtinKeyEnv(provider)))
 	st.Error = err.Error()
 	return "", st, err
 }
@@ -73,32 +68,32 @@ type Has func(ctx context.Context, ref string) (found, checked bool, err error)
 // order, each asked of has.
 func KeyStatusFor(ctx context.Context, provider string, gateway Gateway, has Has) KeyStatus {
 	st := KeyStatus{Provider: provider, Tried: []string{}}
+	return walk(ctx, st, builtinRefs(provider, gateway), builtinKeyEnv(provider), has)
+}
+
+// builtinRefs are the references a built-in provider's key is looked for
+// at, in order.
+func builtinRefs(provider string, gateway Gateway) []string {
 	var refs []string
+	if ref := envKeyRef(provider); ref != "" {
+		refs = append(refs, ref)
+	}
 	if gateway.KeyRef != "" {
 		refs = append(refs, gateway.KeyRef)
 	}
-	refs = append(refs, "keychain://nanite/provider/"+provider)
-	name := "ANTHROPIC_API_KEY"
-	if provider == "openai" {
-		name = "OPENAI_API_KEY"
-	}
-	return walk(ctx, st, refs, name, has)
+	return append(refs, "keychain://nanite/provider/"+provider)
 }
 
-// NamedKeyStatus is KeyStatusFor for a providers.yaml provider: its key_ref (else
-// keychain://nanite/provider/<name>), then its key_env with NANITE_PROVIDER_KEY_ENV=1. A provider
-// with auth none or warden needs no key.
+// NamedKeyStatus is KeyStatusFor for a providers.yaml provider: the reference in
+// NANITE_PROVIDER_KEY_REF_<NAME>, then its key_ref (else keychain://nanite/provider/<name>), then
+// its key_env with NANITE_PROVIDER_KEY_ENV=1. A provider with auth none or warden needs no key.
 func NamedKeyStatus(ctx context.Context, spec Spec, has Has) KeyStatus {
 	st := KeyStatus{Provider: spec.Name, Tried: []string{}}
 	if spec.Auth == AuthNone || spec.Auth == AuthWarden {
 		st.Found, st.Source = true, spec.Auth
 		return st
 	}
-	ref := spec.KeyRef
-	if ref == "" {
-		ref = "keychain://nanite/provider/" + spec.Name
-	}
-	return walk(ctx, st, []string{ref}, spec.KeyEnv, has)
+	return walk(ctx, st, spec.keyRefs(), spec.KeyEnv, has)
 }
 
 func walk(ctx context.Context, st KeyStatus, refs []string, envName string, has Has) KeyStatus {

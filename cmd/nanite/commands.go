@@ -131,7 +131,7 @@ func openAgent(cmd *cobra.Command, app *module.App, dir string, gate agent.Gate,
 	value, _ := app.Value(logging.Key)
 	logger, _ := value.(*slog.Logger)
 	// The terminal agent gets every built-in group, whatever kind its directory declares.
-	opts := agent.Options{Dir: dir, DecisionID: os.Getenv("NANITE_DECISION_ID"), Store: database.From(app), Gate: gate, Logger: logger, Events: sink, Builtins: agent.AllBuiltins(), TraceFiles: true, KeyProbe: keyHas(app),
+	opts := agent.Options{Dir: dir, DecisionID: os.Getenv("NANITE_DECISION_ID"), Store: database.From(app), Gate: gate, Logger: logger, Events: sink, Builtins: agent.AllBuiltins(), TraceFiles: true,
 		Secrets: secrets.Resolver(app), PDP: appPDP{policy.From(app)}, Gateway: gw,
 	}
 	for _, f := range adjust {
@@ -357,6 +357,26 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 			def, err := definition.Load(path, "-")
 			if err != nil {
 				return err
+			}
+			// Host skill directories (the global one, a workspace's) never fail
+			// a session: a skill that does not load is skipped. Report them.
+			var skillDirs []string
+			if home, err := os.UserHomeDir(); err == nil {
+				skillDirs = append(skillDirs, filepath.Join(home, ".nanite", "skills"))
+			}
+			if cwd, err := os.Getwd(); err == nil {
+				skillDirs = append(skillDirs, filepath.Join(cwd, ".claude", "skills"), filepath.Join(cwd, ".nanite", "skills"))
+			}
+			for _, d := range skillDirs {
+				skipped, err := definition.CheckSkills(d)
+				if err != nil {
+					skipped = []definition.SkippedSkill{{File: d, Reason: err.Error()}}
+				}
+				for _, sk := range skipped {
+					if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: skill skipped: %s: %s\n", sk.File, sk.Reason); err != nil {
+						return err
+					}
+				}
 			}
 			for _, name := range slices.Sorted(maps.Keys(def.Providers)) {
 				if def.Providers[name].Auth == provider.AuthWarden && (def.Identity == nil || def.Identity.Warden == nil) {

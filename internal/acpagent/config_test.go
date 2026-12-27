@@ -3,12 +3,15 @@ package acpagent
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
+	"github.com/hollis-labs/nanite/internal/tools"
 )
 
 func option(t *testing.T, opts []acp.ConfigOption, id string) (acp.ConfigOption, string) {
@@ -289,6 +292,41 @@ func TestBuiltinFamilyNeedsItsKey(t *testing.T) {
 	if got := list(); !slices.Contains(got, "anthropic/claude-opus-5-5") {
 		t.Errorf("with an Anthropic key the family is missing: %q", got)
 	}
+
+	// Offering models never reads a key: an unreadable key file still
+	// counts as present (a read would fail), and a keychain reference is
+	// not looked at, so it offers nothing (review 34162).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(dir, "locked.key")
+	if err := os.WriteFile(locked, []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "file://"+locked)
+	if got := list(); !slices.Contains(got, "anthropic/claude-opus-5-5") {
+		t.Errorf("an unreadable key file should count as present without a read: %q", got)
+	}
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "keychain://nanite/provider/anthropic")
+	if got := list(); slices.ContainsFunc(got, func(v string) bool { return strings.HasPrefix(v, "anthropic/") }) {
+		t.Errorf("a keychain reference was consulted: %q", got)
+	}
+
+	// The OpenAI family the same way (review 34161).
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "")
+	t.Setenv("NANITE_PROVIDER_KEY_REF_OPENAI", "")
+	if got := list(); slices.ContainsFunc(got, func(v string) bool { return strings.HasPrefix(v, "openai/") }) {
+		t.Errorf("a seat with no OpenAI key offers %q", got)
+	}
+	t.Setenv("NANITE_PROVIDER_KEY_REF_OPENAI", "file://"+locked)
+	if got := list(); !slices.Contains(got, "openai/gpt-6-astra") || !slices.Contains(got, "openai/gpt-5.6") {
+		t.Errorf("with an OpenAI key the family is missing: %q", got)
+	}
 }
 
 // A model switch the effort does not suit resets the effort to default in
@@ -435,5 +473,89 @@ func TestModeAndEffortPipelinedBothOrders(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// null or an empty string is -32602, changes nothing and sends no
+// config_option_update; it is not read as "clear" (review 34167).
+func TestConfigOptionNullOrEmptyRefused(t *testing.T) {
+	anthropicKey(t)
+	a, _ := steeringAgent(t, echoScript())
+	c := &client{}
+	conn, _, _ := recordedConn(t, a, c)
+	cwd := t.TempDir()
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "anthropic/claude-opus-5-5"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, "high"); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.updates = nil
+	c.mu.Unlock()
+	for _, tc := range []struct {
+		id  string
+		raw string
+	}{{ConfigEffort, `null`}, {ConfigEffort, `""`}, {ConfigModel, `""`}, {ConfigModel, `null`}} {
+		var resp acp.SetConfigOptionResponse
+		err := conn.Conn().Call(t.Context(), acp.MethodSessionSetConfig, acp.SetConfigOptionRequest{SessionID: sess.SessionID, ConfigID: tc.id, Value: json.RawMessage(tc.raw)}, &resp)
+		if !isInvalidParams(err) {
+			t.Errorf("%s = %s: %v, want -32602", tc.id, tc.raw, err)
+		}
+	}
+	if ups := configUpdates(c); len(ups) != 0 {
+		t.Errorf("refused values sent config_option_update: %+v", ups)
+	}
+	loaded, err := conn.LoadSession(t.Context(), acp.LoadSessionRequest{SessionID: sess.SessionID, Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, model := option(t, loaded.ConfigOptions, ConfigModel)
+	_, effort := option(t, loaded.ConfigOptions, ConfigEffort)
+	if model != "anthropic/claude-opus-5-5" || effort != "high" {
+		t.Errorf("after refused values: model %q effort %q", model, effort)
+	}
+}
+
+// A host skills directory with a skill strict YAML rejects and one that
+// cannot be read never fails session/new or a turn (fleet bug: one SKILL.md
+// failed every session/new with -32603).
+func TestHostSkillsNeverFailASession(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"valid":            "---\nname: valid\ndescription: A plain skill.\n---\nDo it.\n",
+		"audio-production": "---\nname: audio-production\ndescription: Mixing: levels, EQ and mastering\n---\nMix it.\n",
+		"garbage":          "---\nname: garbage\n",
+	} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "SKILL.md"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	model := echoScript()
+	a, _ := steeringAgent(t, model)
+	a.host.(*testHost).skillDirs = []string{dir}
+	a.host.(*testHost).builtins = []tools.BuiltinGroup{tools.BuiltinSkills}
+	conn, _, _ := recordedConn(t, a, &client{})
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatalf("session/new with a bad host skill: %v", err)
+	}
+	say(t, conn, sess.SessionID, "hello")
+	req := model.requests()[0]
+	var system strings.Builder
+	for _, b := range req.SlotBlocks {
+		system.WriteString(b.Content)
+	}
+	for _, want := range []string{"audio-production", "valid"} {
+		if !strings.Contains(system.String(), want) {
+			t.Errorf("skill %s not offered to the model", want)
+		}
 	}
 }

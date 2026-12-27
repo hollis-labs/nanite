@@ -127,7 +127,10 @@ session switches between them, and so between wires, with `set_config_option`: a
 needs Opus sets `{"configId": "model", "value": "station-claude/anthropic-opus"}`. Without the
 `models` lists a seat offers only its `use.chat` model (`station-claude/anthropic-sonnet`): the
 homes the fleet plants today have none, so whoever generates them adds the lists for an ACP
-client to see every alias. Every request carries `X-Station-Session` (the session's
+client to see every alias. `NANITE_DEFAULT_MODEL` is the model of a home whose `host.yaml` names no `runtime.model` (and the
+model `nanite auth status` reports when there is no agent directory); it never overrides a model
+the home names. An explicit `use.chat` in providers.yaml comes first: it selects the provider and
+model, so a gateway seat sets `use.chat` and needs no `NANITE_DEFAULT_MODEL`. Every request carries `X-Station-Session` (the session's
 conversation), which the gateway needs for `go-glm`, on every wire and after every switch.
 
 ### What the seat passes
@@ -136,6 +139,7 @@ conversation), which the gateway needs for `go-glm`, on every wire and after eve
 - `NANITE_HOME`: the seat's agent home for a fleet seat; otherwise when sessions should outlive
   the seat's `HOME`.
 - `NANITE_GATEWAY_URL`, for a single gateway with the built-in provider.
+- `NANITE_DEFAULT_MODEL`, only for a home whose `host.yaml` and providers.yaml name no model.
 
 A fleet gateway seat also needs its agent home's `providers.yaml` (above). Check the same
 environment before the first session; `auth status`
@@ -247,8 +251,11 @@ names never contain one), so `station/go-gpt`, `station-claude/anthropic-opus` o
 `anthropic/claude-sonnet-5-5`. The model option offers, in order: the chat selection; the model of
 every providers.yaml `use` and subtask variant, on its provider; each named provider's `models`
 list; an embedder's `Options.Models` (on the chat provider); and the current models of a built-in
-provider (`anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) only when its
-key can be found, checked as `nanite auth status` checks it, without reading the key. A gateway
+provider (`anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`; `openai`:
+`gpt-6-astra`, `gpt-5.6`) only when its key is present: a `file://` key reference whose file
+exists, or an `env://` variable that is set. Offering models never reads a key, and the keychain
+is not consulted for it, so a key kept only in the keychain does not add its family (an explicit
+`use` still names a model). A gateway
 seat with no Anthropic key offers no `anthropic/claude-*`; providers.yaml providers are always
 listed. Each value's name says its provider and wire
 (`go-glm (station-chat, openai-chat)`). Values and `currentValue` are always provider-qualified,
@@ -273,7 +280,11 @@ Effort reaches the provider as it takes it:
 | --- | --- | --- |
 | Claude 4.6 and later, all Claude 5 (adaptive thinking) | `thinking: {type: adaptive}` and `output_config.effort` of the same name | nothing sent: the model's default effort |
 | older Claude models (thinking budget) | no thinking / `budget_tokens` 8000 / 20000 (kept below `max_tokens`) | no thinking |
-| OpenAI reasoning models | `low` / `medium` / `high` reasoning effort | the adapter's default |
+| OpenAI reasoning models | `low` / `medium` / `high` reasoning effort (Responses) | nothing sent: the model's default |
+
+At `default` no request carries a reasoning, effort or thinking setting on any wire. The one field
+Nanite still sends there is Chat Completions' `reasoning_effort: none` for the GPT-5.1-and-later
+models that reason by default, on a turn with tools: without it the API refuses the tools.
 
 Effort cannot turn reasoning off on adaptive models: Claude 5 models (Opus 5.5 and Sonnet 5.5 among
 them) always think adaptively, and `low` is their least reasoning. A new session starts at

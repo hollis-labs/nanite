@@ -14,6 +14,9 @@ import (
 type Context struct{ Name, Text string }
 
 type Definition struct {
+	// SkippedSkills are skills of the global or host skills directories
+	// that could not be loaded; the session runs without them.
+	SkippedSkills   []SkippedSkill
 	ContextSettings authored.ContextSettings
 	Sampling        *sampling.Settings
 	Snapshot        agentdir.Snapshot
@@ -83,10 +86,11 @@ func Load(dir, globalSkillsDir string) (Definition, error) {
 		globalSkillsDir = filepath.Join(home, ".nanite", "skills")
 	}
 	if globalSkillsDir != "-" {
-		global, err := agentdir.ListSkills(globalSkillsDir)
+		global, skipped, err := listSkills(globalSkillsDir)
 		if err != nil {
 			return Definition{}, fmt.Errorf("load global skills: %w", err)
 		}
+		out.SkippedSkills = append(out.SkippedSkills, skipped...)
 		for _, ref := range global {
 			out.Skills[ref.Name] = ref
 			out.GlobalSkills[ref.Name] = ref

@@ -163,7 +163,7 @@ func (h *acpHost) Open(ctx context.Context, id, cwd string, servers []acp.MCPSer
 	logger, _ := value.(*slog.Logger)
 	// As the CLI opens its agent (openAgent), less the substrate store: each
 	// session's agent opens the store in its own data directory.
-	o := agent.Options{Dir: dir, DecisionID: os.Getenv("NANITE_DECISION_ID"), WorkDir: cwd, Logger: logger, Builtins: agent.AllBuiltins(), TraceFiles: true, KeyProbe: keyHas(h.app),
+	o := agent.Options{Dir: dir, DecisionID: os.Getenv("NANITE_DECISION_ID"), WorkDir: cwd, Logger: logger, Builtins: agent.AllBuiltins(), TraceFiles: true,
 		Secrets: secrets.Resolver(h.app), PDP: appPDP{policy.From(h.app)}, Gateway: gw}
 	var base projectConfig
 	if ws != nil {

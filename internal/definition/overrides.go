@@ -70,10 +70,14 @@ func (o Overrides) Apply(def *Definition) error {
 			authoredSkills[ref.Name] = true
 		}
 		for _, dir := range o.SkillDirs {
-			refs, err := agentdir.ListSkills(dir)
+			refs, skipped, err := listSkills(dir)
 			if err != nil {
-				return fmt.Errorf("skills in %s: %w", dir, err)
+				// The directory itself (not one skill in it) cannot be read:
+				// the session runs without it.
+				def.SkippedSkills = append(def.SkippedSkills, SkippedSkill{File: dir, Reason: err.Error()})
+				continue
 			}
+			def.SkippedSkills = append(def.SkippedSkills, skipped...)
 			for _, ref := range refs {
 				if !authoredSkills[ref.Name] {
 					all[ref.Name], global[ref.Name] = ref, ref

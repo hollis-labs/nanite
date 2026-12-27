@@ -17,6 +17,7 @@ import (
 	"time"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
+	chat "github.com/hollis-labs/libs/agent/chat"
 	"github.com/hollis-labs/libs/llm/core/llmcontracts"
 	"github.com/hollis-labs/libs/llm/core/llmtypes"
 	"github.com/hollis-labs/nanite/chatrunner"
@@ -60,6 +61,11 @@ type testHost struct {
 	// realProviders runs the agent's own providers (providers.yaml) instead
 	// of model.
 	realProviders bool
+	// skillDirs are host skill directories (Options.AddSkillDirs).
+	skillDirs []string
+	// turnProfile is the runner's TurnProfile hook, called while a turn is
+	// admitted (before its run exists).
+	turnProfile func(context.Context, chat.Turn) (string, map[string]string, error)
 }
 
 func newTestHost(t testing.TB, root string) *testHost {
@@ -90,6 +96,8 @@ func (h *testHost) Open(ctx context.Context, id, cwd string, _ []acp.MCPServer, 
 	}
 	o.Agent.Dir, o.Agent.WorkDir, o.Agent.Provider, o.Agent.GlobalSkillsDir = h.dir, cwd, model, "-"
 	o.Agent.Builtins = h.builtins
+	o.TurnProfile = h.turnProfile
+	o.Agent.AddSkillDirs = h.skillDirs
 	if h.realProviders {
 		o.Agent.Provider = nil
 	}

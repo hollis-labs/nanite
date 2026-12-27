@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.23.1
+
+Review findings on 0.23.0 (Torque CW-20261227-0069).
+
+- **A steer is acknowledged only once its turn can take it** (34175). A steer that arrived while
+  its turn was being admitted was answered `injected` and lost if admission failed; it is now
+  `promptRequired` until the turn's run exists.
+- **Key references show only scheme and path** (34168 and the primary's widened finding). One
+  formatter for every source (`NANITE_PROVIDER_KEY_REF_<PROVIDER>`, `NANITE_GATEWAY_KEY_REF`,
+  `nanite.gateway.key_ref`, a providers.yaml `key_ref`) in `auth status` text and `--json` and in
+  errors: never a query, fragment or userinfo; a value that is not a reference in a scheme the
+  resolver serves (`file`, `env`, `keychain`, `op`, `helper`) is `<redacted: not a key
+  reference>` and an error naming the setting, never used as a key and never passed over for the
+  next source. `--json` writes `<` and `>` unescaped.
+- **One bad skill never fails a session** (fleet). A host or global `SKILL.md` that strict YAML
+  rejects is read leniently for its name and description (an unquoted `: ` loads, as in Claude
+  Code); one that still cannot be read is skipped with a warning, and `nanite validate` lists it.
+- **Offering models reads no keys** (34162). A built-in provider's family is offered when its key
+  is present: a `file://` key that exists (stat only) or an `env://` variable that is set; the
+  keychain is not consulted. `agent.Options.KeyProbe` is removed.
+- **The OpenAI family is offered** (34161): `openai/gpt-6-astra` and `openai/gpt-5.6` when an
+  OpenAI key is present.
+- **null or an empty value is `-32602`** for `set_config_option` (34167): nothing changes and no
+  update is sent; the effort value `default` clears it.
+- **Effort `default` sends no reasoning setting** (34173): the Responses adapter no longer sends
+  `reasoning: {effort: low}` by default. Chat Completions keeps `reasoning_effort: none` on tool
+  turns of GPT-5.1-and-later models, which the API requires.
+- **Docs**: `NANITE_DEFAULT_MODEL` and its precedence under `use.chat` (34163).
+- **Tests**: restart then resume with a real second process (`TestACPRestartThenResume`).
+
+Known issues: a steer acknowledged as injected can be lost if the adapter process is killed
+(SIGKILL) before the turn's next model request; fixed in v0.23.2. `substrate pins check --app .`
+still reports `libs/agent/acp` v0.2.0 ahead of the pinned BOM (hollis-labs/substrate#115).
+
 ## 0.23.0
 
 `nanite acp` as a full Tether ACP runtime (Torque CW-20261227-0069): steering, the `model` and

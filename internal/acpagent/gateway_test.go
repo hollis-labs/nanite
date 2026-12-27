@@ -28,6 +28,9 @@ type fakeGateway struct {
 	mu    sync.Mutex
 	calls []gatewayCall
 	all   []gatewayCall // every call, for the fixture
+	// noSession counts calls without X-Station-Session, which the fleet
+	// gateway needs (go-glm requires it).
+	noSession int
 }
 
 func newFakeGateway(t *testing.T) *fakeGateway {
@@ -63,6 +66,9 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/llm-gateway")
 	g.mu.Lock()
 	g.calls = append(g.calls, gatewayCall{Path: path, Model: body.Model})
+	if r.Header.Get("X-Station-Session") == "" {
+		g.noSession++
+	}
 	g.all = append(g.all, gatewayCall{Path: path, Model: body.Model})
 	g.mu.Unlock()
 	model, _ := json.Marshal(body.Model)
@@ -119,17 +125,17 @@ func gatewayAgent(t *testing.T, g *fakeGateway) (*testHost, string) {
     wire: anthropic
     base_url: %[1]s
     key_ref: file://%[2]s
-    models: [anthropic-opus, anthropic-sonnet, go-haiku]
+    models: [anthropic-sonnet, anthropic-opus, go-haiku]
   station:
     wire: openai-responses
     base_url: %[1]s/v1
     key_ref: file://%[2]s
     models: [go-gpt, dup]
-  pending-chat:
+  station-chat:
     wire: openai-chat
     base_url: %[1]s/v1
     key_ref: file://%[2]s
-    models: [go-glm, go-deepseek, openai-mini, gemini-flash, dup]
+    models: [go-glm, go-deepseek, go-deepseek-pro, openai-mini, gemini-flash, dup]
 use:
   chat: {provider: station-claude, model: anthropic-sonnet}
 `, g.root(), key)
@@ -160,13 +166,13 @@ func TestGatewayModelsRouteByProvider(t *testing.T) {
 	if current != "station-claude/anthropic-sonnet" {
 		t.Errorf("current model %q", current)
 	}
-	for _, want := range []string{"station/go-gpt", "pending-chat/go-glm", "pending-chat/gemini-flash", "station-claude/anthropic-opus", "station-claude/go-haiku"} {
+	for _, want := range []string{"station/go-gpt", "station-chat/go-glm", "station-chat/gemini-flash", "station-claude/anthropic-opus", "station-claude/go-haiku"} {
 		if !slices.Contains(values(model), want) {
 			t.Errorf("model options %q lack %s", values(model), want)
 		}
 	}
 	for _, o := range model.Options {
-		if o.Value == "pending-chat/go-glm" && o.Name != "go-glm (pending-chat, openai-chat)" {
+		if o.Value == "station-chat/go-glm" && o.Name != "go-glm (station-chat, openai-chat)" {
 			t.Errorf("option name %q", o.Name)
 		}
 	}
@@ -183,7 +189,7 @@ func TestGatewayModelsRouteByProvider(t *testing.T) {
 		call       gatewayCall
 	}{
 		{"", "anthropic wire, anthropic-sonnet", gatewayCall{"/v1/messages", "anthropic-sonnet"}},
-		{"pending-chat/go-glm", "openai-chat wire, go-glm", gatewayCall{"/v1/chat/completions", "go-glm"}},
+		{"station-chat/go-glm", "openai-chat wire, go-glm", gatewayCall{"/v1/chat/completions", "go-glm"}},
 		{"go-gpt", "openai-responses wire, go-gpt", gatewayCall{"/v1/responses", "go-gpt"}},
 		{"station-claude/anthropic-opus", "anthropic wire, anthropic-opus", gatewayCall{"/v1/messages", "anthropic-opus"}},
 		{"station-claude/go-haiku", "anthropic wire, go-haiku", gatewayCall{"/v1/messages", "go-haiku"}},
@@ -206,6 +212,11 @@ func TestGatewayModelsRouteByProvider(t *testing.T) {
 			t.Errorf("after set %q: gateway calls %+v, want %+v", st.set, calls, st.call)
 		}
 	}
+	g.mu.Lock()
+	if g.noSession != 0 {
+		t.Errorf("%d gateway calls without X-Station-Session", g.noSession)
+	}
+	g.mu.Unlock()
 	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "dup"); !isInvalidParams(err) || !strings.Contains(err.Error(), "ambiguous") {
 		t.Errorf("ambiguous bare model: %v", err)
 	}
@@ -301,5 +312,37 @@ func TestGatewayMisconfigurationHints(t *testing.T) {
 		if calls := g.taken(); len(calls) == 0 || calls[0].Path != tc.path {
 			t.Errorf("%s: gateway calls %+v", tc.model, calls)
 		}
+	}
+}
+
+// A home as the fleet plants it, with no models lists: only the use.chat
+// model is offered, so a seat that should offer every alias needs the lists.
+func TestGatewayHomeWithoutModelsLists(t *testing.T) {
+	g := newFakeGateway(t)
+	h, root := gatewayAgent(t, g)
+	raw, err := os.ReadFile(filepath.Join(root, "providers.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "models:") {
+			kept = append(kept, line)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "providers.yaml"), []byte(strings.Join(kept, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "")
+	a := New(h)
+	a.newID = counter()
+	conn, _, _ := recordedConn(t, a, &client{})
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, current := option(t, sess.ConfigOptions, ConfigModel)
+	if got := values(m); current != "station-claude/anthropic-sonnet" || !slices.Equal(got, []string{"station-claude/anthropic-sonnet"}) {
+		t.Errorf("planted home offers %q (current %q)", got, current)
 	}
 }

@@ -95,23 +95,14 @@ The seat's environment points `NANITE_HOME` at that agent home (with its `host.y
 and this `providers.yaml`):
 
 ```yaml
-# $NANITE_HOME/providers.yaml
+# $NANITE_HOME/providers.yaml, as the fleet plants it, plus the models lists
 providers:
-  station-claude:                  # Anthropic Messages: base_url WITHOUT /v1
-    wire: anthropic
-    base_url: https://<gateway>/api/llm-gateway
-    key_ref: file:///srv/seat/llm-gateway.key
-    models: [anthropic-opus, anthropic-sonnet, go-haiku]
-  station:                         # OpenAI Responses: base_url WITH /v1
-    wire: openai-responses
-    base_url: https://<gateway>/api/llm-gateway/v1
-    key_ref: file:///srv/seat/llm-gateway.key
-    models: [go-gpt]
-  <chat-provider>:                 # OpenAI Chat Completions: base_url WITH /v1
-    wire: openai-chat              # (the fleet's name for this provider is still to be settled)
-    base_url: https://<gateway>/api/llm-gateway/v1
-    key_ref: file:///srv/seat/llm-gateway.key
-    models: [go-glm, go-deepseek, openai-mini, gemini-flash]
+  station:        {wire: openai-responses, base_url: https://<gateway>/api/llm-gateway/v1, key_ref: file://<home>/.config/nanite/gateway.key,
+                   models: [go-gpt]}
+  station-chat:   {wire: openai-chat,      base_url: https://<gateway>/api/llm-gateway/v1, key_ref: file://<home>/.config/nanite/gateway.key,
+                   models: [go-glm, go-deepseek, go-deepseek-pro, openai-mini, gemini-flash]}
+  station-claude: {wire: anthropic,        base_url: https://<gateway>/api/llm-gateway,    key_ref: file://<home>/.config/nanite/gateway.key,
+                   models: [anthropic-sonnet, anthropic-opus, go-haiku]}
 use:
   chat: {provider: station-claude, model: anthropic-sonnet}   # the fleet default
 ```
@@ -131,13 +122,13 @@ v0.22.0 (2026-12-27): `go-gpt` answers only on `openai-responses`; `go-glm`, `go
 `anthropic-opus`, `anthropic-sonnet` and `go-haiku` answer on the Anthropic wire.
 
 The ACP `model` option then offers `station-claude/anthropic-sonnet` (current),
-`station-claude/anthropic-opus`, `station/go-gpt`, `<chat-provider>/go-glm` and the rest, and a
+`station-claude/anthropic-opus`, `station/go-gpt`, `station-chat/go-glm` and the rest, and a
 session switches between them, and so between wires, with `set_config_option`: a session that
-needs Opus sets `{"configId": "model", "value": "station-claude/anthropic-opus"}`. The key file follows the rules above (absolute path, `0600`); the
-seat passes its path, never its contents. `NANITE_PROVIDER_KEY_REF_<NAME>` (for example
-`NANITE_PROVIDER_KEY_REF_STATION_CLAUDE`) overrides a provider's `key_ref` from the environment.
-`NANITE_DEFAULT_MODEL` is the model of a home whose `host.yaml` names none; `use.chat` comes
-before it, so with a gateway set `use.chat`.
+needs Opus sets `{"configId": "model", "value": "station-claude/anthropic-opus"}`. Without the
+`models` lists a seat offers only its `use.chat` model (`station-claude/anthropic-sonnet`): the
+homes the fleet plants today have none, so whoever generates them adds the lists for an ACP
+client to see every alias. Every request carries `X-Station-Session` (the session's
+conversation), which the gateway needs for `go-glm`, on every wire and after every switch.
 
 ### What the seat passes
 
@@ -259,7 +250,7 @@ provider (`anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5
 key can be found, checked as `nanite auth status` checks it, without reading the key. A gateway
 seat with no Anthropic key offers no `anthropic/claude-*`; providers.yaml providers are always
 listed. Each value's name says its provider and wire
-(`go-gpt (station, openai-responses)`). Values and `currentValue` are always provider-qualified,
+(`go-glm (station-chat, openai-chat)`). Values and `currentValue` are always provider-qualified,
 and the session keeps the qualified id, so a resumed session uses the same provider.
 `set_config_option` also takes a bare model: the chat provider's if it offers it, else the one
 provider's that does; a bare model two other providers offer, or a model no provider offers, is

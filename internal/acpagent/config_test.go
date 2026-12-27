@@ -280,7 +280,7 @@ func TestBuiltinFamilyNeedsItsKey(t *testing.T) {
 	if slices.ContainsFunc(got, func(v string) bool { return strings.HasPrefix(v, "anthropic/") }) {
 		t.Errorf("a seat with no Anthropic key offers %q", got)
 	}
-	for _, want := range []string{"station-claude/anthropic-sonnet", "station/go-gpt", "pending-chat/go-glm"} {
+	for _, want := range []string{"station-claude/anthropic-sonnet", "station/go-gpt", "station-chat/go-glm"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("named provider model %s missing from %q", want, got)
 		}
@@ -314,11 +314,11 @@ func TestModelSwitchResetsEffort(t *testing.T) {
 	c.mu.Lock()
 	c.updates = nil
 	c.mu.Unlock()
-	resp, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "pending-chat/go-glm")
+	resp, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "station-chat/go-glm")
 	if err != nil {
 		t.Fatalf("the switch failed on effort: %v", err)
 	}
-	if _, v := option(t, resp.ConfigOptions, ConfigModel); v != "pending-chat/go-glm" {
+	if _, v := option(t, resp.ConfigOptions, ConfigModel); v != "station-chat/go-glm" {
 		t.Errorf("model %q", v)
 	}
 	eff, v := option(t, resp.ConfigOptions, ConfigEffort)

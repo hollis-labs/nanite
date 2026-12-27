@@ -267,7 +267,7 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 			return events.Result{}, err
 		}
 		if chosen.Model != "" {
-			sel, models := e.models(def)
+			sel, models := e.models(ctx, def)
 			c, err := resolveModel(sel, models, chosen.Model)
 			if err != nil {
 				// No longer offered: the id still names its provider.
@@ -470,6 +470,9 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	x.effort = e.defaultEffort()
 	if rootChosen.Effort != "" {
 		x.effort = rootChosen.Effort
+	}
+	if x.effort != "" && !slices.Contains(effortsFor(ModelChoice{Provider: sel.Provider, Model: sel.Model, Wire: e.wireOf(def, sel.Provider)}), x.effort) {
+		x.effort = "" // this model takes no effort Nanite can send
 	}
 	tr.x = x
 	x.initManifest(base.info, tr.rec.Provider, tr.rec.Model, catalog, steerOut)

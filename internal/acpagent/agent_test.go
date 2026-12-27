@@ -65,7 +65,7 @@ type testHost struct {
 func newTestHost(t testing.TB, root string) *testHost {
 	t.Helper()
 	definition := "---\nschema_version: \"2\"\ndefinition_id: def:acp-test\nrevision: \"1\"\nname: acp-test\ndescription: ACP test.\nbehavior:\n  purpose: Test.\nrequirements: {}\nharness_profile:\n  permissions:\n    profile: default\ncontinuity:\n  mode: durable\n---\nTest instructions.\n"
-	profile := "kind: embedded\nlifetime: application\napplication_id: acp-test\nruntime:\n  provider: anthropic\n  model: test-model\n"
+	profile := "kind: embedded\nlifetime: application\napplication_id: acp-test\nruntime:\n  provider: anthropic\n  model: claude-test-model\n"
 	for name, text := range map[string]string{"agent.md": definition, "host.yaml": profile} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)

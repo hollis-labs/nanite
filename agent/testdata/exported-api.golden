@@ -139,6 +139,7 @@ type Conversation struct
   (*Conversation) Steer(ctx context.Context, in Input) (*PreparedSteer, error)
   (*Conversation) SteerEvent(ctx context.Context, topic string) (HostFired, error)
   (*Conversation) SteerFocus(ctx context.Context, view string) (HostFired, error)
+  (*Conversation) UpdateChoices(ctx context.Context, update func(*Choices)) (ChoiceState, error)
   (*Conversation) Verify(ctx context.Context) error
   (*Conversation) WithdrawQueuedNotice(ctx context.Context, key string) error
 type ConversationInfo = github.com/hollis-labs/nanite/internal/store.Conversation struct
@@ -285,6 +286,7 @@ type InterruptedTurn = github.com/hollis-labs/nanite/internal/store.InterruptedT
 func IsAuthWaiting(err error) (AuthWaiting, bool)
 const JobReasonProcessExit untyped string
 const JobReasonShutdown untyped string
+type KeyProbe = github.com/hollis-labs/nanite/internal/provider.Has func(ctx context.Context, ref string) (found bool, checked bool, err error)
 type MCPServer = github.com/hollis-labs/libs/agent/agentdir.MCPServer struct
   field Type string
   field Command string
@@ -329,6 +331,7 @@ type Options struct
   field HideDir bool
   field GlobalSkillsDir string
   field Model string
+  field KeyProbe KeyProbe
   field Models []string
   field Effort string
   field Sampling *Sampling

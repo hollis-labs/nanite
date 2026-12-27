@@ -1,5 +1,5 @@
-{"model":"go-gpt","path":"\u003cgateway\u003e/v1/responses"}
+{"model":"anthropic-sonnet","path":"\u003cgateway\u003e/v1/messages"}
 {"model":"go-glm","path":"\u003cgateway\u003e/v1/chat/completions"}
-{"model":"anthropic-opus","path":"\u003cgateway\u003e/v1/messages"}
 {"model":"go-gpt","path":"\u003cgateway\u003e/v1/responses"}
+{"model":"anthropic-opus","path":"\u003cgateway\u003e/v1/messages"}
 {"model":"go-haiku","path":"\u003cgateway\u003e/v1/messages"}

@@ -27,7 +27,10 @@
   Model ids are `<provider>/<model>` (`station/go-gpt`): the option lists every providers.yaml
   provider's models (from `use`, subtask variants and a provider's new `models` list), and a
   choice routes the next turn through its provider's wire, `base_url` and key; the session keeps
-  the qualified id. A gateway refusal from a misconfigured provider (`model_not_available` on the
+  the qualified id. A built-in provider's model family is offered only where its key is found
+  (`Options.KeyProbe`, as `auth status` checks it). Effort lists only the levels the model takes,
+  and a model switch the effort does not suit resets it to `default`. Choice changes are applied
+  one at a time (`Conversation.UpdateChoices`). A gateway refusal from a misconfigured provider (`model_not_available` on the
   wrong wire, or an Anthropic-wire `base_url` ending in `/v1`) says what to check.
 - **ACP steering.** `nanite acp` advertises `_meta.steering.supported` in the initialize result
   and serves `_session/steering`: input sent during a turn joins it (`injected`) and goes to the

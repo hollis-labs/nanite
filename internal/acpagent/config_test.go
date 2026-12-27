@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
@@ -50,6 +52,7 @@ func configUpdates(c *client) [][]acp.ConfigOption {
 }
 
 func TestConfigOptionsListed(t *testing.T) {
+	anthropicKey(t)
 	a, _ := steeringAgent(t, echoScript())
 	conn, _, _ := recordedConn(t, a, &client{})
 	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: t.TempDir()})
@@ -60,7 +63,7 @@ func TestConfigOptionsListed(t *testing.T) {
 		t.Fatalf("configOptions %+v, want model and effort", sess.ConfigOptions)
 	}
 	model, current := option(t, sess.ConfigOptions, ConfigModel)
-	if model.Category != "model" || model.Type != "select" || current != "anthropic/test-model" || !slices.Contains(values(model), "anthropic/test-model") {
+	if model.Category != "model" || model.Type != "select" || current != "anthropic/claude-test-model" || !slices.Contains(values(model), "anthropic/claude-test-model") {
 		t.Errorf("model option %+v (current %q)", model, current)
 	}
 	effort, current := option(t, sess.ConfigOptions, ConfigEffort)
@@ -73,6 +76,7 @@ func TestConfigOptionsListed(t *testing.T) {
 // config_option_update, and reaches the next request: the model it names
 // and the reasoning budget of the effort.
 func TestConfigOptionsApplyToNextTurn(t *testing.T) {
+	anthropicKey(t)
 	model := echoScript()
 	a, _ := steeringAgent(t, model)
 	c := &client{}
@@ -105,8 +109,8 @@ func TestConfigOptionsApplyToNextTurn(t *testing.T) {
 		t.Fatalf("%d requests", len(reqs))
 	}
 	// No choice: no effort and no budget are sent, as before.
-	if reqs[0].Model != "test-model" || reasoning[0].Enabled || efforts[0] != "" {
-		t.Errorf("first turn: model %q reasoning %+v effort %q; want test-model, none", reqs[0].Model, reasoning[0], efforts[0])
+	if reqs[0].Model != "claude-test-model" || reasoning[0].Enabled || efforts[0] != "" {
+		t.Errorf("first turn: model %q reasoning %+v effort %q; want claude-test-model, none", reqs[0].Model, reasoning[0], efforts[0])
 	}
 	if reqs[1].Model != "claude-opus-5-5" || efforts[1] != "high" || !reasoning[1].Enabled || reasoning[1].BudgetTokens != 20_000 {
 		t.Errorf("after the change: model %q effort %q reasoning %+v; want claude-opus-5-5, high, a 20000 budget", reqs[1].Model, efforts[1], reasoning[1])
@@ -132,6 +136,7 @@ func TestConfigOptionsApplyToNextTurn(t *testing.T) {
 }
 
 func TestConfigOptionsInvalid(t *testing.T) {
+	anthropicKey(t)
 	a, _ := steeringAgent(t, echoScript())
 	c := &client{}
 	conn, _, _ := recordedConn(t, a, c)
@@ -166,7 +171,7 @@ func TestConfigOptionsInvalid(t *testing.T) {
 	if _, v := option(t, loaded.ConfigOptions, ConfigEffort); v != "default" {
 		t.Errorf("effort after refused changes = %q", v)
 	}
-	if _, v := option(t, loaded.ConfigOptions, ConfigModel); v != "anthropic/test-model" {
+	if _, v := option(t, loaded.ConfigOptions, ConfigModel); v != "anthropic/claude-test-model" {
 		t.Errorf("model after refused changes = %q", v)
 	}
 }
@@ -174,6 +179,7 @@ func TestConfigOptionsInvalid(t *testing.T) {
 // Choices are kept with the conversation: a new process loading or resuming
 // the session finds them.
 func TestConfigOptionsSurviveCloseAndResume(t *testing.T) {
+	anthropicKey(t)
 	root := t.TempDir()
 	cwd := t.TempDir()
 	model := echoScript()
@@ -228,6 +234,7 @@ func TestConfigOptionsSurviveCloseAndResume(t *testing.T) {
 // effort and model with their config_option_update, a refused value, and a
 // prompt after the change.
 func TestConfigOptionsTranscript(t *testing.T) {
+	anthropicKey(t)
 	model := echoScript()
 	a, root := steeringAgent(t, model)
 	conn, rec, _ := recordedConn(t, a, &client{})
@@ -250,4 +257,118 @@ func TestConfigOptionsTranscript(t *testing.T) {
 		t.Fatalf("request model %q", r[0].Model)
 	}
 	checkFixture(t, "config-options.jsonl", rec.transcript(t, map[string]string{cwd: "<cwd>", root: "<agent>"}))
+}
+
+// The built-in anthropic family is offered only where its key is found; a
+// providers.yaml provider is always listed.
+func TestBuiltinFamilyNeedsItsKey(t *testing.T) {
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "")
+	g := newFakeGateway(t)
+	list := func() []string {
+		h, _ := gatewayAgent(t, g)
+		a := New(h)
+		a.newID = counter()
+		conn, _, _ := recordedConn(t, a, &client{})
+		sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _ := option(t, sess.ConfigOptions, ConfigModel)
+		return values(m)
+	}
+	got := list()
+	if slices.ContainsFunc(got, func(v string) bool { return strings.HasPrefix(v, "anthropic/") }) {
+		t.Errorf("a seat with no Anthropic key offers %q", got)
+	}
+	for _, want := range []string{"station-claude/anthropic-sonnet", "station/go-gpt", "pending-chat/go-glm"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("named provider model %s missing from %q", want, got)
+		}
+	}
+	anthropicKey(t)
+	if got := list(); !slices.Contains(got, "anthropic/claude-opus-5-5") {
+		t.Errorf("with an Anthropic key the family is missing: %q", got)
+	}
+}
+
+// A model switch the effort does not suit resets the effort to default in
+// the same answer, never fails, and sends one config_option_update with
+// both options. An effort the current model does not take is -32602.
+func TestModelSwitchResetsEffort(t *testing.T) {
+	g := newFakeGateway(t)
+	h, _ := gatewayAgent(t, g)
+	a := New(h)
+	a.newID = counter()
+	c := &client{}
+	conn, _, _ := recordedConn(t, a, c)
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "station/go-gpt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, "high"); err != nil {
+		t.Fatalf("effort high on a Responses model: %v", err)
+	}
+	c.mu.Lock()
+	c.updates = nil
+	c.mu.Unlock()
+	resp, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "pending-chat/go-glm")
+	if err != nil {
+		t.Fatalf("the switch failed on effort: %v", err)
+	}
+	if _, v := option(t, resp.ConfigOptions, ConfigModel); v != "pending-chat/go-glm" {
+		t.Errorf("model %q", v)
+	}
+	eff, v := option(t, resp.ConfigOptions, ConfigEffort)
+	if v != "default" || !slices.Equal(values(eff), []string{"default"}) {
+		t.Errorf("effort after the switch = %q of %q, want default only", v, values(eff))
+	}
+	ups := configUpdates(c)
+	if len(ups) != 1 || len(ups[0]) != 2 {
+		t.Fatalf("config_option_update %+v, want one with both options", ups)
+	}
+	if _, v := option(t, ups[0], ConfigEffort); v != "default" {
+		t.Errorf("update's effort %q", v)
+	}
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, "high"); !isInvalidParams(err) {
+		t.Errorf("effort high on Chat Completions: %v, want -32602", err)
+	}
+}
+
+// set_mode and set_config_option racing each other both stick: the
+// engine changes choices one at a time.
+func TestChoicesNoLostUpdate(t *testing.T) {
+	anthropicKey(t)
+	a, _ := steeringAgent(t, echoScript())
+	conn, _, _ := recordedConn(t, a, &client{})
+	cwd := t.TempDir()
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		mode := []string{"plan", "yolo"}[i%2]
+		model := []string{"anthropic/claude-opus-5-5", "anthropic/claude-haiku-5-5"}[i%2]
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := conn.SetMode(t.Context(), sess.SessionID, mode); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, model); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Wait()
+		loaded, err := conn.LoadSession(t.Context(), acp.LoadSessionRequest{SessionID: sess.SessionID, Cwd: cwd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, v := option(t, loaded.ConfigOptions, ConfigModel); v != model || loaded.Modes.CurrentModeID != mode {
+			t.Fatalf("round %d: model %q mode %q, want %q %q", i, v, loaded.Modes.CurrentModeID, model, mode)
+		}
+	}
 }

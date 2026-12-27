@@ -274,6 +274,15 @@ func (c *Conversation) SetChoices(ctx context.Context, choices Choices) error {
 	return c.agent.engine.SetChoices(ctx, c.id, choices)
 }
 
+// UpdateChoices changes the conversation's runtime choices with update,
+// given the current ones, and returns the state after. Updates run one at a
+// time, so hosts changing different choices never undo each other. A model
+// switch that leaves the effort unsupported resets the effort to the
+// default; any other value that is not offered is ErrInvalidChoice.
+func (c *Conversation) UpdateChoices(ctx context.Context, update func(*Choices)) (ChoiceState, error) {
+	return c.agent.engine.UpdateChoices(ctx, c.id, update)
+}
+
 // Mode is the conversation's deliberate mode, "" when none is set.
 func (c *Conversation) Mode(ctx context.Context) (string, error) {
 	return c.agent.engine.Mode(ctx, c.id)

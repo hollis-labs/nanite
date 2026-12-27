@@ -99,6 +99,11 @@ type Options struct {
 	// Model, when set, replaces the authored chat model (host.yaml runtime.model and the chat
 	// selection in providers.yaml) for every turn.
 	Model string
+	// KeyProbe tells whether a key reference resolves without reading it
+	// (a keychain read can prompt). A built-in provider's model family is
+	// offered as a conversation's model choice only where its key is found.
+	// Nil checks file:// and env:// references only.
+	KeyProbe KeyProbe
 	// Models are offered as a conversation's model choice
 	// (Conversation.SetChoices) besides the models the agent names and the
 	// current models of a built-in provider.
@@ -609,7 +614,7 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 		DailyTokenBudget: opts.DailyTokenBudget, MaxOutputTokens: opts.MaxOutputTokens, MaxSteps: opts.MaxSteps,
 		DecisionID: opts.DecisionID, TraceSink: opts.TraceSink, TraceDir: traceDir, SubtaskResultCap: subtasks.resultCap, SubtaskLimit: lim.SubtaskLimit, SubtaskLimitMax: lim.SubtaskLimitMax, TurnTokenBudget: subtasks.turnBudget, IdleTimeout: lim.IdleTimeout,
 		BashTimeout: lim.BashTimeout, BashMaxTimeout: lim.BashMaxTimeout, MCP: mcpclient.Limits{CallTimeout: lim.MCPCallTimeout, ListTimeout: lim.MCPListTimeout, MaxResponseBytes: lim.MCPMaxResponseBytes}, CompactAt: rt.compactAt, CompactKeepTokens: rt.keepTokens, CompactionPrompt: rt.prompt, CompactionInputTokens: rt.inputTokens, Steering: opts.Steering,
-		Sampling: opts.Sampling, Models: slices.Clone(opts.Models), Effort: opts.Effort, BasePrompt: opts.BasePrompt, BasePromptSource: opts.BasePromptSource,
+		Sampling: opts.Sampling, Models: slices.Clone(opts.Models), Effort: opts.Effort, KeyHas: opts.KeyProbe, BasePrompt: opts.BasePrompt, BasePromptSource: opts.BasePromptSource,
 		SlotBudgets: maps.Clone(opts.SlotBudgets), SlotPlacement: maps.Clone(opts.SlotPlacement), Hooks: hookSet, PostToolHintCap: lim.PostToolHintCap, PostToolHintCooldown: lim.PostToolHintCooldown,
 	})
 	if err != nil {
@@ -843,6 +848,11 @@ const DefaultBasePrompt = engine.DefaultBasePrompt
 // BasePromptInfo says which base prompt an agent or a turn used: Source,
 // a 12-hex-digit SHA-256 Digest of the text, and its estimated Tokens.
 type BasePromptInfo = events.BasePrompt
+
+// KeyProbe reports whether a key reference resolves, and whether it could
+// tell without reading the key (checked false: a guess), as `nanite auth
+// status` checks it.
+type KeyProbe = provider.Has
 
 // Sampling holds provider-specific generation hints for Options.Sampling.
 type Sampling = sampling.Settings

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/hollis-labs/libs/llm/core/llmcontracts"
+	"github.com/hollis-labs/libs/security/secrets"
 	"github.com/hollis-labs/nanite/internal/authored"
 	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/provider"
@@ -93,7 +94,7 @@ func (e *Engine) Choices(ctx context.Context, conversation string) (ChoiceState,
 	if err != nil {
 		return ChoiceState{}, err
 	}
-	sel, models := e.models(def)
+	sel, models := e.models(ctx, def)
 	current := ModelID(sel.Provider, sel.Model)
 	if chosen.Model != "" {
 		// A choice the agent no longer offers is still what the next turn
@@ -109,13 +110,16 @@ func (e *Engine) Choices(ctx context.Context, conversation string) (ChoiceState,
 	if err != nil {
 		return ChoiceState{}, err
 	}
-	st := ChoiceState{Model: current, Models: models, Effort: e.defaultEffort(), Efforts: slices.Clone(Efforts),
+	st := ChoiceState{Model: current, Models: models, Effort: e.defaultEffort(), Efforts: effortsFor(e.choiceOf(def, models, current)),
 		Mode: mode, Modes: slices.Clone(Modes), Chosen: chosen}
 	if chosen.PermissionMode != "" {
 		st.Mode = chosen.PermissionMode
 	}
 	if chosen.Effort != "" {
 		st.Effort = chosen.Effort
+	}
+	if st.Effort != "" && !slices.Contains(st.Efforts, st.Effort) {
+		st.Effort = "" // the model takes no effort: nothing is sent
 	}
 	return st, nil
 }
@@ -126,47 +130,78 @@ func (e *Engine) Choices(ctx context.Context, conversation string) (ChoiceState,
 // started with. The permission mode applies from the next tool decision,
 // in a running turn too, and to the conversation's subtasks.
 func (e *Engine) SetChoices(ctx context.Context, conversation string, c Choices) error {
+	_, err := e.UpdateChoices(ctx, conversation, func(next *Choices) { *next = c })
+	return err
+}
+
+// UpdateChoices changes a conversation's runtime choices with update, which
+// is given the current ones, and returns the state after. Updates of one
+// engine run one at a time, so two hosts changing different choices (the
+// mode and the model, say) never undo each other. As SetChoices, a value
+// that is not offered is ErrInvalidChoice and changes nothing, with one
+// exception: when the model changes and the effort update kept is not one
+// the new model takes, the effort goes back to the default instead.
+func (e *Engine) UpdateChoices(ctx context.Context, conversation string, update func(*Choices)) (ChoiceState, error) {
 	if _, err := e.cfg.Store.Conversation(ctx, conversation); err != nil {
-		return err
+		return ChoiceState{}, err
 	}
-	if c.PermissionMode != "" && !slices.Contains(Modes, c.PermissionMode) {
-		return fmt.Errorf("%w: permission mode %q (want one of %v)", ErrInvalidChoice, c.PermissionMode, Modes)
-	}
-	if c.Effort != "" && !slices.Contains(Efforts, c.Effort) {
-		return fmt.Errorf("%w: effort %q (want one of %v)", ErrInvalidChoice, c.Effort, Efforts)
-	}
-	if c.Model != "" {
-		def, err := e.chatDefinition()
-		if err != nil {
-			return err
-		}
-		sel, models := e.models(def)
-		choice, err := resolveModel(sel, models, c.Model)
-		if err != nil {
-			return err
-		}
-		// Kept provider-qualified, so the choice means the same provider
-		// after a resume whatever the agent's chat provider is then.
-		c.Model = choice.ID
-	}
+	e.choicesMu.Lock()
+	defer e.choicesMu.Unlock()
 	prev, err := e.chosen(ctx, conversation)
 	if err != nil {
-		return err
+		return ChoiceState{}, err
+	}
+	c := prev
+	update(&c)
+	if c.PermissionMode != "" && !slices.Contains(Modes, c.PermissionMode) {
+		return ChoiceState{}, fmt.Errorf("%w: permission mode %q (want one of %v)", ErrInvalidChoice, c.PermissionMode, Modes)
+	}
+	if c.Effort != "" && !slices.Contains(Efforts, c.Effort) {
+		return ChoiceState{}, fmt.Errorf("%w: effort %q (want one of %v)", ErrInvalidChoice, c.Effort, Efforts)
+	}
+	def, err := e.chatDefinition()
+	if err != nil {
+		return ChoiceState{}, err
+	}
+	sel, models := e.models(ctx, def)
+	model := e.choiceOf(def, models, ModelID(sel.Provider, sel.Model))
+	if c.Model != "" {
+		if c.Model == prev.Model {
+			// Unchanged: still the conversation's, offered or not.
+			if m, err := resolveModel(sel, models, c.Model); err == nil {
+				model = m
+			}
+		} else {
+			if model, err = resolveModel(sel, models, c.Model); err != nil {
+				return ChoiceState{}, err
+			}
+			// Kept provider-qualified, so the choice means the same
+			// provider after a resume whatever the agent's chat provider
+			// is then.
+			c.Model = model.ID
+		}
+	}
+	if c.Effort != "" && !slices.Contains(effortsFor(model), c.Effort) {
+		if c.Model != prev.Model && c.Effort == prev.Effort {
+			c.Effort = "" // a model switch never fails on the effort it carried
+		} else {
+			return ChoiceState{}, fmt.Errorf("%w: effort %q for model %s (it takes %v)", ErrInvalidChoice, c.Effort, model.ID, append([]string{"default"}, effortsFor(model)...))
+		}
 	}
 	if err := e.cfg.Store.SetSetting(ctx, conversation, settingChoiceModel, c.Model); err != nil {
-		return err
+		return ChoiceState{}, err
 	}
+	bg := context.WithoutCancel(ctx)
 	if err := e.cfg.Store.SetSetting(ctx, conversation, settingChoiceEffort, c.Effort); err != nil {
 		// Put the model back: a choice is set whole or not at all.
-		return errors.Join(err, e.cfg.Store.SetSetting(context.WithoutCancel(ctx), conversation, settingChoiceModel, prev.Model))
+		return ChoiceState{}, errors.Join(err, e.cfg.Store.SetSetting(bg, conversation, settingChoiceModel, prev.Model))
 	}
 	if err := e.cfg.Store.SetSetting(ctx, conversation, settingChoiceMode, c.PermissionMode); err != nil {
-		bg := context.WithoutCancel(ctx)
-		return errors.Join(err, e.cfg.Store.SetSetting(bg, conversation, settingChoiceModel, prev.Model),
+		return ChoiceState{}, errors.Join(err, e.cfg.Store.SetSetting(bg, conversation, settingChoiceModel, prev.Model),
 			e.cfg.Store.SetSetting(bg, conversation, settingChoiceEffort, prev.Effort))
 	}
 	e.modes.set(conversation, c.PermissionMode)
-	return nil
+	return e.Choices(ctx, conversation)
 }
 
 func (e *Engine) chosen(ctx context.Context, conversation string) (Choices, error) {
@@ -210,7 +245,7 @@ func ModelID(provider, model string) string { return provider + "/" + model }
 // their providers; each named provider's models list; the host's Models (on
 // the chat provider); and the current models of the built-in anthropic
 // provider when it is in use.
-func (e *Engine) models(def definition.Definition) (authored.Selection, []ModelChoice) {
+func (e *Engine) models(ctx context.Context, def definition.Definition) (authored.Selection, []ModelChoice) {
 	sel, ok := def.Use[authored.UseChat]
 	if !ok {
 		sel = authored.Selection{Provider: def.Runtime.Provider, Model: def.Runtime.Model}
@@ -249,12 +284,68 @@ func (e *Engine) models(def definition.Definition) (authored.Selection, []ModelC
 	for _, m := range e.cfg.Models {
 		add(sel.Provider, m)
 	}
-	if slices.ContainsFunc(out, func(c ModelChoice) bool { return c.Provider == provider.BuiltinAnthropic }) {
-		for _, m := range knownModels[provider.BuiltinAnthropic] {
-			add(provider.BuiltinAnthropic, m)
+	// A built-in provider's family only where its key can be found (as
+	// auth status finds it, without reading it): a gateway seat with no
+	// Anthropic key offers no anthropic/claude-*.
+	for _, name := range []string{provider.BuiltinAnthropic, provider.BuiltinOpenAI} {
+		if len(knownModels[name]) == 0 || !e.builtinKeyFound(ctx, name) {
+			continue
+		}
+		for _, m := range knownModels[name] {
+			add(name, m)
 		}
 	}
 	return sel, out
+}
+
+// builtinKeyFound reports whether a built-in provider's key can be found,
+// without reading it: Config.KeyHas, or else file and env references only
+// (a keychain read can prompt).
+func (e *Engine) builtinKeyFound(ctx context.Context, name string) bool {
+	has := e.cfg.KeyHas
+	if has == nil {
+		resolver := e.cfg.ProviderConfig.Secrets
+		if resolver == nil {
+			resolver = secrets.New()
+		}
+		has = func(ctx context.Context, ref string) (bool, bool, error) {
+			if !strings.HasPrefix(ref, "file://") && !strings.HasPrefix(ref, "env://") {
+				return false, false, nil
+			}
+			_, err := resolver.Resolve(ctx, ref)
+			return err == nil, true, err
+		}
+	}
+	return provider.KeyStatusFor(ctx, name, e.cfg.ProviderConfig.Gateway, has).Found
+}
+
+// choiceOf is the offered choice with id, or one made from it (a model no
+// longer offered still names its provider).
+func (e *Engine) choiceOf(def definition.Definition, models []ModelChoice, id string) ModelChoice {
+	if i := slices.IndexFunc(models, func(c ModelChoice) bool { return c.ID == id }); i >= 0 {
+		return models[i]
+	}
+	p, m, _ := strings.Cut(id, "/")
+	return ModelChoice{ID: id, Provider: p, Model: m, Wire: e.wireOf(def, p)}
+}
+
+// effortsFor are the efforts a model takes, besides the default (none
+// sent): low, medium and high where Nanite sends them, on the anthropic wire
+// for a Claude model and on the OpenAI wires that carry reasoning (openai,
+// openai-responses). Chat Completions (openai-chat) carries none, and a
+// gateway alias on the anthropic wire is not known to take a thinking
+// budget or an effort level, so they take only the default.
+func effortsFor(c ModelChoice) []string {
+	switch c.Wire {
+	case provider.WireAnthropic:
+		if strings.HasPrefix(strings.ToLower(c.Model), "claude-") {
+			return slices.Clone(Efforts)
+		}
+		return nil
+	case provider.WireOpenAI, provider.WireOpenAIResponses:
+		return slices.Clone(Efforts)
+	}
+	return nil
 }
 
 // wireOf is the wire provider speaks: a named provider's, or the built-in's

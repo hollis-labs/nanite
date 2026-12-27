@@ -68,7 +68,7 @@ func jsonString(s string) json.RawMessage {
 // choicer is the part of agent.Conversation the config options use.
 type choicer interface {
 	Choices(ctx context.Context) (engine.ChoiceState, error)
-	SetChoices(ctx context.Context, c engine.Choices) error
+	UpdateChoices(ctx context.Context, update func(*engine.Choices)) (engine.ChoiceState, error)
 }
 
 // conversation is the session's conversation, on its runner (opened if
@@ -140,13 +140,7 @@ func (a *Agent) SetMode(ctx context.Context, as *acp.Session, modeID string) err
 	if err != nil {
 		return err
 	}
-	st, err := c.Choices(ctx)
-	if err != nil {
-		return err
-	}
-	chosen := st.Chosen
-	chosen.PermissionMode = modeID
-	if err := c.SetChoices(ctx, chosen); err != nil {
+	if _, err := c.UpdateChoices(ctx, func(ch *engine.Choices) { ch.PermissionMode = modeID }); err != nil {
 		if errors.Is(err, engine.ErrInvalidChoice) {
 			return acp.ErrInvalidParams(err.Error())
 		}
@@ -172,29 +166,27 @@ func (a *Agent) SetConfigOption(ctx context.Context, as *acp.Session, req acp.Se
 	if err != nil {
 		return acp.SetConfigOptionResponse{}, err
 	}
-	st, err := c.Choices(ctx)
-	if err != nil {
-		return acp.SetConfigOptionResponse{}, err
-	}
-	chosen := st.Chosen
+	var update func(*engine.Choices)
 	switch req.ConfigID {
 	case ConfigModel:
-		chosen.Model = value
+		update = func(ch *engine.Choices) { ch.Model = value }
 	case ConfigEffort:
-		chosen.Effort = value
 		if value == EffortDefault {
-			chosen.Effort = ""
+			value = ""
 		}
+		update = func(ch *engine.Choices) { ch.Effort = value }
 	default:
 		return acp.SetConfigOptionResponse{}, acp.ErrInvalidParams("unknown config option " + req.ConfigID)
 	}
-	if err := c.SetChoices(ctx, chosen); err != nil {
+	// One read-modify-write in the engine, so a concurrent set_mode or
+	// another option's change is never undone. A model switch that leaves
+	// the effort unsupported resets it to default: the answer and the one
+	// config_option_update carry both.
+	st, err := c.UpdateChoices(ctx, update)
+	if err != nil {
 		if errors.Is(err, engine.ErrInvalidChoice) {
 			return acp.SetConfigOptionResponse{}, acp.ErrInvalidParams(err.Error())
 		}
-		return acp.SetConfigOptionResponse{}, err
-	}
-	if st, err = c.Choices(ctx); err != nil {
 		return acp.SetConfigOptionResponse{}, err
 	}
 	options := configOptions(st)

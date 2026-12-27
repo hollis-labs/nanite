@@ -115,23 +115,23 @@ func gatewayAgent(t *testing.T, g *fakeGateway) (*testHost, string) {
 		t.Fatal(err)
 	}
 	providers := fmt.Sprintf(`providers:
-  station-msg:
+  station-claude:
     wire: anthropic
     base_url: %[1]s
     key_ref: file://%[2]s
-    models: [anthropic-opus, anthropic-sonnet, go-haiku, dup]
+    models: [anthropic-opus, anthropic-sonnet, go-haiku]
   station:
     wire: openai-responses
     base_url: %[1]s/v1
     key_ref: file://%[2]s
-    models: [go-gpt]
-  station-chat:
+    models: [go-gpt, dup]
+  pending-chat:
     wire: openai-chat
     base_url: %[1]s/v1
     key_ref: file://%[2]s
     models: [go-glm, go-deepseek, openai-mini, gemini-flash, dup]
 use:
-  chat: {provider: station, model: go-gpt}
+  chat: {provider: station-claude, model: anthropic-sonnet}
 `, g.root(), key)
 	if err := os.WriteFile(filepath.Join(root, "providers.yaml"), []byte(providers), 0o600); err != nil {
 		t.Fatal(err)
@@ -157,16 +157,16 @@ func TestGatewayModelsRouteByProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	model, current := option(t, sess.ConfigOptions, ConfigModel)
-	if current != "station/go-gpt" {
+	if current != "station-claude/anthropic-sonnet" {
 		t.Errorf("current model %q", current)
 	}
-	for _, want := range []string{"station/go-gpt", "station-chat/go-glm", "station-chat/gemini-flash", "station-msg/anthropic-opus", "station-msg/go-haiku"} {
+	for _, want := range []string{"station/go-gpt", "pending-chat/go-glm", "pending-chat/gemini-flash", "station-claude/anthropic-opus", "station-claude/go-haiku"} {
 		if !slices.Contains(values(model), want) {
 			t.Errorf("model options %q lack %s", values(model), want)
 		}
 	}
 	for _, o := range model.Options {
-		if o.Value == "station-chat/go-glm" && o.Name != "go-glm (station-chat, openai-chat)" {
+		if o.Value == "pending-chat/go-glm" && o.Name != "go-glm (pending-chat, openai-chat)" {
 			t.Errorf("option name %q", o.Name)
 		}
 	}
@@ -182,11 +182,11 @@ func TestGatewayModelsRouteByProvider(t *testing.T) {
 		set, reply string
 		call       gatewayCall
 	}{
-		{"", "openai-responses wire, go-gpt", gatewayCall{"/v1/responses", "go-gpt"}},
-		{"station-chat/go-glm", "openai-chat wire, go-glm", gatewayCall{"/v1/chat/completions", "go-glm"}},
-		{"anthropic-opus", "anthropic wire, anthropic-opus", gatewayCall{"/v1/messages", "anthropic-opus"}},
-		{"station/go-gpt", "openai-responses wire, go-gpt", gatewayCall{"/v1/responses", "go-gpt"}},
-		{"station-msg/go-haiku", "anthropic wire, go-haiku", gatewayCall{"/v1/messages", "go-haiku"}},
+		{"", "anthropic wire, anthropic-sonnet", gatewayCall{"/v1/messages", "anthropic-sonnet"}},
+		{"pending-chat/go-glm", "openai-chat wire, go-glm", gatewayCall{"/v1/chat/completions", "go-glm"}},
+		{"go-gpt", "openai-responses wire, go-gpt", gatewayCall{"/v1/responses", "go-gpt"}},
+		{"station-claude/anthropic-opus", "anthropic wire, anthropic-opus", gatewayCall{"/v1/messages", "anthropic-opus"}},
+		{"station-claude/go-haiku", "anthropic wire, go-haiku", gatewayCall{"/v1/messages", "go-haiku"}},
 	}
 	for _, st := range steps {
 		if st.set != "" {
@@ -234,7 +234,7 @@ func TestGatewayModelsRouteByProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, v := option(t, resumed.ConfigOptions, ConfigModel); v != "station-msg/go-haiku" {
+	if _, v := option(t, resumed.ConfigOptions, ConfigModel); v != "station-claude/go-haiku" {
 		t.Errorf("resumed model %q", v)
 	}
 	say(t, conn2, sess.SessionID, "and now?")

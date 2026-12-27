@@ -171,3 +171,19 @@ func (m *scriptedModel) effortsSeen() []string {
 	defer m.mu.Unlock()
 	return append([]string(nil), m.efforts...)
 }
+
+// anthropicKey gives the built-in anthropic provider a fixture key by
+// reference (NANITE_PROVIDER_KEY_REF_ANTHROPIC), so its model family is
+// offered.
+func anthropicKey(t *testing.T) {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "anthropic.key")
+	if err := os.WriteFile(path, []byte("fixture-anthropic-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "file://"+path)
+}

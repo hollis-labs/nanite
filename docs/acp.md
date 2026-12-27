@@ -97,7 +97,7 @@ and this `providers.yaml`):
 ```yaml
 # $NANITE_HOME/providers.yaml
 providers:
-  station-msg:                     # Anthropic Messages: base_url WITHOUT /v1
+  station-claude:                  # Anthropic Messages: base_url WITHOUT /v1
     wire: anthropic
     base_url: https://<gateway>/api/llm-gateway
     key_ref: file:///srv/seat/llm-gateway.key
@@ -107,13 +107,13 @@ providers:
     base_url: https://<gateway>/api/llm-gateway/v1
     key_ref: file:///srv/seat/llm-gateway.key
     models: [go-gpt]
-  station-chat:                    # OpenAI Chat Completions: base_url WITH /v1
-    wire: openai-chat
+  <chat-provider>:                 # OpenAI Chat Completions: base_url WITH /v1
+    wire: openai-chat              # (the fleet's name for this provider is still to be settled)
     base_url: https://<gateway>/api/llm-gateway/v1
     key_ref: file:///srv/seat/llm-gateway.key
     models: [go-glm, go-deepseek, openai-mini, gemini-flash]
 use:
-  chat: {provider: station, model: go-gpt}
+  chat: {provider: station-claude, model: anthropic-sonnet}   # the fleet default
 ```
 
 | Wire | `base_url` | Requests go to |
@@ -130,11 +130,12 @@ v0.22.0 (2026-12-27): `go-gpt` answers only on `openai-responses`; `go-glm`, `go
 `openai` provider picks the wrong wire for `go-gpt`, so name the wire explicitly as above.
 `anthropic-opus`, `anthropic-sonnet` and `go-haiku` answer on the Anthropic wire.
 
-The ACP `model` option then offers `station/go-gpt`, `station-chat/go-glm`,
-`station-msg/anthropic-opus` and the rest, and a session switches between them, and so between
-wires, with `set_config_option`. The key file follows the rules above (absolute path, `0600`); the
+The ACP `model` option then offers `station-claude/anthropic-sonnet` (current),
+`station-claude/anthropic-opus`, `station/go-gpt`, `<chat-provider>/go-glm` and the rest, and a
+session switches between them, and so between wires, with `set_config_option`: a session that
+needs Opus sets `{"configId": "model", "value": "station-claude/anthropic-opus"}`. The key file follows the rules above (absolute path, `0600`); the
 seat passes its path, never its contents. `NANITE_PROVIDER_KEY_REF_<NAME>` (for example
-`NANITE_PROVIDER_KEY_REF_STATION`) overrides a provider's `key_ref` from the environment.
+`NANITE_PROVIDER_KEY_REF_STATION_CLAUDE`) overrides a provider's `key_ref` from the environment.
 `NANITE_DEFAULT_MODEL` is the model of a home whose `host.yaml` names none; `use.chat` comes
 before it, so with a gateway set `use.chat`.
 
@@ -250,16 +251,29 @@ session/new, session/load and session/resume answer with two `configOptions`, se
 
 A model id is `<provider>/<model>`: the provider is a [providers.yaml](agent-directory.md)
 provider or a built-in one (`anthropic`, `openai`), and the id splits at its first `/` (provider
-names never contain one), so `station/go-gpt`, `station-msg/anthropic-opus` or
+names never contain one), so `station/go-gpt`, `station-claude/anthropic-opus` or
 `anthropic/claude-sonnet-5-5`. The model option offers, in order: the chat selection; the model of
 every providers.yaml `use` and subtask variant, on its provider; each named provider's `models`
-list; an embedder's `Options.Models` (on the chat provider); and, when the built-in `anthropic`
-provider is in use, its current models. Each value's name says its provider and wire
-(`go-glm (station-chat, openai-chat)`). Values and `currentValue` are always provider-qualified,
+list; an embedder's `Options.Models` (on the chat provider); and the current models of a built-in
+provider (`anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) only when its
+key can be found, checked as `nanite auth status` checks it, without reading the key. A gateway
+seat with no Anthropic key offers no `anthropic/claude-*`; providers.yaml providers are always
+listed. Each value's name says its provider and wire
+(`go-gpt (station, openai-responses)`). Values and `currentValue` are always provider-qualified,
 and the session keeps the qualified id, so a resumed session uses the same provider.
 `set_config_option` also takes a bare model: the chat provider's if it offers it, else the one
 provider's that does; a bare model two other providers offer, or a model no provider offers, is
 `-32602`. Choosing a model of another provider sends the next turn through that provider.
+
+The `effort` values are `default` and the levels the current model takes: `low`, `medium` and
+`high` on the Anthropic wire for a Claude model (`claude-*`) and on the `openai` and
+`openai-responses` wires; only `default` on `openai-chat` (Chat Completions carries no effort) and
+for a gateway alias on the Anthropic wire (`anthropic-opus`; Nanite does not know whether it takes
+a thinking budget or an effort level). Setting a level the model does not take is `-32602`.
+Switching to a model that does not take the session's effort resets the effort to `default`; the
+switch never fails because of it, and the answer and its one `config_option_update` carry both
+options. Choice changes are applied one at a time, so `set_mode` and `set_config_option` racing
+each other both stick.
 
 Effort reaches the provider as it takes it:
 

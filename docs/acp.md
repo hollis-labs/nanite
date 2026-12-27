@@ -127,7 +127,10 @@ session switches between them, and so between wires, with `set_config_option`: a
 needs Opus sets `{"configId": "model", "value": "station-claude/anthropic-opus"}`. Without the
 `models` lists a seat offers only its `use.chat` model (`station-claude/anthropic-sonnet`): the
 homes the fleet plants today have none, so whoever generates them adds the lists for an ACP
-client to see every alias. Every request carries `X-Station-Session` (the session's
+client to see every alias. `NANITE_DEFAULT_MODEL` is the model of a home whose `host.yaml` names no `runtime.model` (and the
+model `nanite auth status` reports when there is no agent directory); it never overrides a model
+the home names. An explicit `use.chat` in providers.yaml comes first: it selects the provider and
+model, so a gateway seat sets `use.chat` and needs no `NANITE_DEFAULT_MODEL`. Every request carries `X-Station-Session` (the session's
 conversation), which the gateway needs for `go-glm`, on every wire and after every switch.
 
 ### What the seat passes
@@ -136,6 +139,7 @@ conversation), which the gateway needs for `go-glm`, on every wire and after eve
 - `NANITE_HOME`: the seat's agent home for a fleet seat; otherwise when sessions should outlive
   the seat's `HOME`.
 - `NANITE_GATEWAY_URL`, for a single gateway with the built-in provider.
+- `NANITE_DEFAULT_MODEL`, only for a home whose `host.yaml` and providers.yaml name no model.
 
 A fleet gateway seat also needs its agent home's `providers.yaml` (above). Check the same
 environment before the first session; `auth status`

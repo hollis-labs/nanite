@@ -102,6 +102,22 @@ func TestAuthStatusKeyRefSources(t *testing.T) {
 					}
 				}
 			})
+			t.Run(tc.name+"/"+mode+"/userinfo", func(t *testing.T) {
+				// userinfo on file:// (whose remainder the parser keeps
+				// whole) and op:// is never shown (review 34231).
+				sealAuthEnv(t)
+				dir := t.TempDir()
+				if err := initAgent(dir); err != nil {
+					t.Fatal(err)
+				}
+				userinfo := "someone" + ":" + marker + "@"
+				for _, ref := range []string{"file://" + userinfo + keyPath, "file://" + userinfo + "fleet/gateway", "op://" + userinfo + "Fleet/gateway/item"} {
+					tc.set(t, dir, ref)
+					if out, _ := authStatusRun(t, dir, args...); strings.Contains(out, marker) {
+						t.Fatalf("auth status shows userinfo:\n%s", out)
+					}
+				}
+			})
 			t.Run(tc.name+"/"+mode+"/pasted", func(t *testing.T) {
 				sealAuthEnv(t)
 				dir := t.TempDir()

@@ -60,21 +60,26 @@ func DisplayKeyRef(ref string) string {
 	if err != nil || !keyRefSchemes[r.Scheme] {
 		return RedactedKeyRef
 	}
-	authority := r.Authority
+	_, rest, _ := strings.Cut(strings.TrimSpace(ref), "://")
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	return r.Scheme + "://" + stripUserinfo(rest)
+}
+
+// stripUserinfo drops a userinfo part ("user:pass@") from the authority of
+// a reference's remainder (the part before its first "/"), for every scheme:
+// file:// keeps its whole remainder as a path, so the parser's Authority
+// field cannot be relied on.
+func stripUserinfo(rest string) string {
+	authority, path, hasPath := strings.Cut(rest, "/")
 	if i := strings.LastIndex(authority, "@"); i >= 0 {
-		authority = authority[i+1:] // never userinfo
+		authority = authority[i+1:]
 	}
-	path := authority
-	if len(r.Path) > 0 {
-		path += "/" + strings.Join(r.Path, "/")
+	if hasPath {
+		return authority + "/" + path
 	}
-	if r.Scheme == "file" && len(r.Path) == 1 {
-		path = r.Path[0]
-	}
-	if i := strings.IndexAny(path, "?#"); i >= 0 {
-		path = path[:i]
-	}
-	return r.Scheme + "://" + path
+	return authority
 }
 
 // keyRefError is err from resolving ref, as DisplayKeyRef would show it: the
@@ -93,6 +98,7 @@ func keyRefError(err error, ref string) error {
 		if at := strings.LastIndex(strings.SplitN(rest, "/", 2)[0], "@"); at >= 0 {
 			msg = strings.ReplaceAll(msg, rest[:at+1], "")
 		}
+		msg = strings.ReplaceAll(msg, rest, stripUserinfo(rest))
 	}
 	return errors.New(msg)
 }

@@ -487,7 +487,7 @@ func Open(ctx context.Context, opts Options) (*Agent, error) {
 			_ = publication.Close()
 		}
 	}()
-	def, err := agentdir.Load(opts.Dir)
+	def, err := definition.LoadAgentDir(opts.Dir)
 	if err != nil {
 		return nil, fmt.Errorf("load agent: %w", err)
 	}
@@ -682,7 +682,7 @@ func (a *Agent) Info(ctx context.Context) (Info, error) {
 	if err := ctx.Err(); err != nil {
 		return Info{}, err
 	}
-	def, err := agentdir.Load(a.dir)
+	def, err := definition.LoadAgentDir(a.dir)
 	if err != nil {
 		return Info{}, err
 	}

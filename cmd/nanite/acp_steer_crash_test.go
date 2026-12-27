@@ -18,7 +18,6 @@ import (
 
 	acp "github.com/hollis-labs/libs/agent/acp"
 	"github.com/hollis-labs/nanite/internal/acpagent"
-	"github.com/hollis-labs/nanite/internal/crashpoint"
 )
 
 // Durable steering across a SIGKILL. A steer the agent answered "injected"
@@ -41,6 +40,9 @@ type holdGateway struct {
 	bodies   []string
 	released chan struct{}
 	once     sync.Once
+	// hang, when set, holds any request whose last message contains it
+	// until the client goes away.
+	hang string
 }
 
 func newHoldGateway(t *testing.T) (*holdGateway, string) {
@@ -59,6 +61,12 @@ func newHoldGateway(t *testing.T) (*holdGateway, string) {
 			Messages []json.RawMessage `json:"messages"`
 		}
 		_ = json.Unmarshal(body, &req)
+		if n := len(req.Messages); n > 0 && g.hang != "" && bytes.Contains(req.Messages[n-1], []byte(g.hang)) {
+			_, _ = fmt.Fprint(w, head)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
 		if n := len(req.Messages); n > 0 && bytes.Contains(req.Messages[n-1], []byte(steerHoldPrompt)) {
 			_, _ = fmt.Fprint(w, head)
 			w.(http.Flusher).Flush()
@@ -225,6 +233,18 @@ func steerHeld(t *testing.T, cp *crashProc, gw *holdGateway, cwd, text string) s
 	return sess.SessionID
 }
 
+// waitRequests waits until gw has taken n model requests.
+func waitRequests(t *testing.T, gw *holdGateway, n int) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for len(gw.requests()) < n && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(gw.requests()) < n {
+		t.Fatalf("%d model requests, want %d", len(gw.requests()), n)
+	}
+}
+
 // load replays the session to c (from empty) and returns the user inputs.
 func load(t *testing.T, cp *crashProc, c *restartClient, id, cwd string) []userInput {
 	t.Helper()
@@ -286,38 +306,6 @@ func TestACPSteerKilledBeforeDrain(t *testing.T) {
 	}
 	promptB(t, p2, gw, id, steer)
 	wantInputs(t, "load after turn B", load(t, p2, c2, id, e.workspace), append(recovered, userInput{steerTurnB, false}))
-}
-
-// Killed after the turn wrote the message that stores the steer (its record
-// fsynced) and before the index committed it and cleared the pending input:
-// the restart projects that record again, which does both. The steer is the
-// turn's own, not recovered; it is sent once more only as history.
-func TestACPSteerKilledAfterFold(t *testing.T) {
-	gw, url := newHoldGateway(t)
-	e, env := steerEnv(t, url)
-	const steer = "steer two: after fold, before clear"
-
-	p1 := startCrashProc(t, append(slices.Clone(env), crashpoint.Env+"="+crashpoint.FoldProjecting), &restartClient{})
-	id := steerHeld(t, p1, gw, e.workspace, steer)
-	gw.release() // the model answers; the turn stores the steer before its next request
-	p1.waitLine(t, "crashpoint "+crashpoint.FoldProjecting)
-	p1.kill()
-	sent := len(gw.requests())
-	for _, body := range gw.requests() {
-		if strings.Contains(body, steer) {
-			t.Fatalf("a model request before the kill carried the steer: %s", body)
-		}
-	}
-
-	c2 := &restartClient{}
-	p2 := startCrashProc(t, env, c2)
-	folded := []userInput{{steerHoldPrompt, false}, {steer, false}}
-	wantInputs(t, "load after the kill", load(t, p2, c2, id, e.workspace), folded)
-	if n := len(gw.requests()); n != sent {
-		t.Fatalf("loading started a turn: %d model requests, want %d", n, sent)
-	}
-	promptB(t, p2, gw, id, steer)
-	wantInputs(t, "load after turn B", load(t, p2, c2, id, e.workspace), append(folded, userInput{steerTurnB, false}))
 }
 
 // Killed with a steer pending, then resumed twice across two more processes

@@ -19,6 +19,7 @@ const (
 	subtypeCompaction   = "nanite.compaction"
 	subtypePermission   = "nanite.permission"
 	subtypeInputPending = "nanite.input.pending"
+	subtypeInputVoid    = "nanite.input.void"
 )
 
 // Turn statuses. A finish record carries one of the terminal ones.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 
 	"github.com/hollis-labs/nanite/internal/transcript"
 )
@@ -251,6 +252,10 @@ func (w *walker) sideband(i int, r record) bool {
 			return true
 		}
 		w.needsConversation(i, "pending input")
+	case subtypeInputVoid:
+		if r.UUID == "" {
+			w.add(CodeInvalidRecord, Unsafe, w.at(i), "the void input record names no input", "record", r.UUID)
+		}
 	default:
 		return false
 	}
@@ -374,6 +379,15 @@ func (w *walker) message(i int, r record) {
 		// Steering input the turn took is stored as a user message listing
 		// the inputs it folds in.
 		if t.messages > 1 && m.inputs == 0 {
+			if legacySteer(m) && len(t.pending) == 0 {
+				// Nanite 0.23.0 to 0.23.5 stored steering input this way,
+				// without the input ids that mark it since: a user message of
+				// plain text inside the running turn, after its first message,
+				// with no tool call waiting for a result. Accepted, and said.
+				w.add(CodeLegacySteerAccepted, Info, w.at(i), "a steering message stored by Nanite 0.23.0 to 0.23.5 (text only, inside the running turn, no input ids); accepted",
+					"message", m.id, "turn", t.id, "line", strconv.Itoa(i+1))
+				break
+			}
 			w.add(CodeIllegalRoleOrdering, Unsafe, w.span(t.start, i), "a second person's message inside one turn", "message", m.id, "turn", t.id)
 		}
 	case kindClosing:
@@ -391,6 +405,21 @@ func (w *walker) message(i int, r record) {
 			}
 		}
 	}
+}
+
+// legacySteer reports whether m is shaped as 0.23.0 to 0.23.5 stored a
+// steer: one or more plain text blocks, nothing named (a closing note, a
+// context or recovered block) and no tool result.
+func legacySteer(m message) bool {
+	if len(m.blocks) == 0 {
+		return false
+	}
+	for _, b := range m.blocks {
+		if b.Type != "text" || b.Name != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // step starts a model step: calls the previous step left unanswered are

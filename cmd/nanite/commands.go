@@ -15,7 +15,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hollis-labs/libs/agent/agentdir"
 	hotel "github.com/hollis-labs/libs/core/util/otel"
 	libpolicy "github.com/hollis-labs/libs/security/policy"
 	"github.com/hollis-labs/nanite/agent"
@@ -336,7 +335,7 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 			if len(args) == 1 {
 				path = args[0]
 			}
-			info, err := agentdir.Load(path)
+			info, err := definition.LoadAgentDir(path)
 			if err != nil {
 				return err
 			}
@@ -359,10 +358,16 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// Host skill directories (the global one, a workspace's) never fail
-			// a session: a skill that does not load is skipped. Report them,
+			// The agent's own skills/, as the host skill directories (the
+			// global one, a workspace's), never fails a session: a skill that
+			// does not load is skipped. Report them,
 			// finding the workspace's directories as a session does
 			// (workspace.FindProject: each layer of the cwd and its ancestors).
+			for _, sk := range def.SkippedSkills {
+				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: skill skipped: %s: %s\n", sk.File, sk.Reason); err != nil {
+					return err
+				}
+			}
 			var skillDirs []string
 			userHome, _ := os.UserHomeDir()
 			if userHome != "" {

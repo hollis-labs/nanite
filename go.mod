@@ -5,13 +5,13 @@ go 1.26.12
 require (
 	github.com/google/go-cmp v0.7.0
 	github.com/hollis-labs/libs/agent/acp v0.2.0
-	github.com/hollis-labs/libs/agent/agentdir v0.7.0
+	github.com/hollis-labs/libs/agent/agentdir v0.8.0
 	github.com/hollis-labs/libs/agent/chat v0.4.1
 	github.com/hollis-labs/libs/agent/steer v0.2.0
 	github.com/hollis-labs/libs/agent/trace v0.2.0
 	github.com/hollis-labs/libs/security/policy v0.1.0
 	github.com/hollis-labs/libs/ui/ui-go v0.5.0
-	github.com/hollis-labs/substrate v0.2.1-0.20261227181821-66d38f062d84
+	github.com/hollis-labs/substrate v0.2.1-0.20261227202907-0cb51fd1e5a5
 	github.com/spf13/cobra v1.10.2
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0

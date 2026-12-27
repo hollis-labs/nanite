@@ -40,7 +40,25 @@ func (l *lockedBuffer) String() string {
 // It must answer, and standard error must name the skipped skill.
 func TestACPSessionNewWithBadWorkspaceSkills(t *testing.T) {
 	e := newACPEnv(t)
-	skills := filepath.Join(e.workspace, ".claude", "skills")
+	checkSessionNewSkipsBadSkills(t, e, filepath.Join(e.workspace, ".claude", "skills"))
+}
+
+// The agent's own skills/ (review L1): in workspace mode the agent directory
+// is the Nanite home, whose skills/ agent.New loaded strictly
+// (agentdir.Load), so one malformed SKILL.md failed session/new with
+// -32603 "load agent: …". It is now listed as tolerantly as a host skills
+// directory.
+func TestACPSessionNewWithBadAgentHomeSkills(t *testing.T) {
+	e := newACPEnv(t)
+	checkSessionNewSkipsBadSkills(t, e, filepath.Join(e.home, "skills"))
+}
+
+// checkSessionNewSkipsBadSkills puts, in skills, the unquoted-colon skill
+// Cerberus hit, an unreadable one and a valid one, then runs `nanite acp`'s
+// session/new: it must answer, and standard error must name the skipped
+// skill and not the colon one, which loads.
+func checkSessionNewSkipsBadSkills(t *testing.T, e acpEnv, skills string) {
+	t.Helper()
 	for name, text := range map[string]string{
 		"audio-production": "---\nname: audio-production\ndescription: Mixing: levels, EQ and mastering\n---\nMix it.\n",
 		"garbage":          "---\nname: garbage\n",
@@ -71,7 +89,7 @@ func TestACPSessionNewWithBadWorkspaceSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: e.workspace}); err != nil {
-		t.Fatalf("session/new with bad workspace skills: %v", err)
+		t.Fatalf("session/new with bad skills in %s: %v", skills, err)
 	}
 	want := filepath.Join("garbage", "SKILL.md")
 	deadline := time.Now().Add(10 * time.Second)

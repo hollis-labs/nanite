@@ -13,4 +13,4 @@ interfaces:
   - type: cli
     name: nanite
     auth: none
-substrate: { variant: cli, profile: minimal, version: v0.2.1-0.20261227181821-66d38f062d84 }
+substrate: { variant: cli, profile: minimal, version: v0.2.1-0.20261227202907-0cb51fd1e5a5 }

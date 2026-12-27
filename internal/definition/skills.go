@@ -2,16 +2,11 @@ package definition
 
 import (
 	"errors"
-	"fmt"
-	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/hollis-labs/libs/agent/agentdir"
-	"gopkg.in/yaml.v3"
 )
 
 // SkippedSkill is a skill in a skills directory that could not be loaded:
@@ -21,151 +16,61 @@ type SkippedSkill struct {
 	File, Reason string
 }
 
-// maxSkillBytes bounds one SKILL.md, as the agent directory loader does.
-const maxSkillBytes = 1 << 20
-
-// listSkills reads the skills of dir (each a <name>/SKILL.md directory) one
-// at a time, as agentdir.ListSkills does, except that one bad skill never
-// fails the rest: a frontmatter strict YAML rejects is read leniently for
-// its name and description (as Claude Code reads it: each top-level line
-// split at its first ": "), and a skill that still cannot be read is skipped
-// with the reason. A directory that does not exist has no skills.
+// listSkills reads the skills of dir (each a <name>/SKILL.md directory) with
+// agentdir.ListSkillsTolerant: one bad skill never fails the rest. A
+// frontmatter strict YAML rejects is read leniently for its name and
+// description (as Claude Code reads it), and a skill that still cannot be
+// read is skipped with the reason. dir may itself be a symlink (a host skills
+// directory often is); the skill directories in it may not. A directory that
+// does not exist has no skills.
 func listSkills(dir string) ([]agentdir.SkillRef, []SkippedSkill, error) {
-	info, err := os.Stat(dir)
+	resolved, err := filepath.EvalSymlinks(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	if !info.IsDir() {
-		return nil, nil, fmt.Errorf("skills directory %s is not a directory", dir)
-	}
-	entries, err := os.ReadDir(dir)
+	refs, skipped, err := agentdir.ListSkillsTolerant(resolved)
 	if err != nil {
 		return nil, nil, err
 	}
-	var refs []agentdir.SkillRef
-	var skipped []SkippedSkill
-	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
-		file := filepath.Join(path, "SKILL.md")
-		if entry.Type()&os.ModeSymlink != 0 {
-			skipped = append(skipped, SkippedSkill{File: file, Reason: "the skill directory is a symlink"})
-			continue
+	// Report and locate skills under the directory as named, not resolved.
+	if resolved != dir {
+		for i := range refs {
+			refs[i].Dir = rebase(refs[i].Dir, resolved, dir)
+			refs[i].File = rebase(refs[i].File, resolved, dir)
 		}
-		if !entry.IsDir() {
-			continue
-		}
-		raw, err := readSkillFile(file)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			skipped = append(skipped, SkippedSkill{File: file, Reason: err.Error()})
-			continue
-		}
-		meta, body, err := parseSkillFrontmatter(raw)
-		if err != nil {
-			skipped = append(skipped, SkippedSkill{File: file, Reason: err.Error()})
-			continue
-		}
-		name, _ := meta["name"].(string)
-		if strings.TrimSpace(name) == "" {
-			name = entry.Name()
-		}
-		desc, _ := meta["description"].(string)
-		refs = append(refs, agentdir.SkillRef{Name: name, Description: desc, Dir: path, File: file, Body: body})
 	}
-	return refs, skipped, nil
+	return refs, skippedSkills(skipped, resolved, dir), nil
 }
 
-func readSkillFile(file string) ([]byte, error) {
-	// The type first, without opening: opening a FIFO or a device could
-	// block the session (review 34237).
-	li, err := os.Lstat(file)
-	if err != nil {
-		return nil, err
+// skippedSkills converts agentdir's skipped skills, rebased from resolved to
+// dir.
+func skippedSkills(in []agentdir.SkippedSkill, resolved, dir string) []SkippedSkill {
+	var out []SkippedSkill
+	for _, s := range in {
+		out = append(out, SkippedSkill{File: rebase(s.File, resolved, dir), Reason: s.Err.Error()})
 	}
-	if !li.Mode().IsRegular() {
-		return nil, fmt.Errorf("SKILL.md is not a regular file")
-	}
-	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- a SKILL.md in a skills directory the host named.
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("SKILL.md is not a regular file")
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxSkillBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) > maxSkillBytes {
-		return nil, fmt.Errorf("SKILL.md is larger than %d bytes", maxSkillBytes)
-	}
-	return raw, nil
+	return out
 }
 
-// parseSkillFrontmatter splits SKILL.md into its frontmatter and body.
-// Frontmatter strict YAML rejects is read leniently instead.
-func parseSkillFrontmatter(raw []byte) (map[string]any, string, error) {
-	text := string(raw)
-	first, rest, ok := strings.Cut(text, "\n")
-	if !ok || strings.TrimSuffix(first, "\r") != "---" {
-		return nil, text, nil
+func rebase(path, from, to string) string {
+	if from == to {
+		return path
 	}
-	remaining := rest
-	for remaining != "" {
-		line, next, _ := strings.Cut(remaining, "\n")
-		if strings.TrimSuffix(line, "\r") == "---" {
-			front := rest[:len(rest)-len(remaining)]
-			var meta map[string]any
-			if err := yaml.Unmarshal([]byte(front), &meta); err != nil {
-				meta = lenientFrontmatter(front)
-				if meta == nil {
-					return nil, "", fmt.Errorf("frontmatter: %w", err)
-				}
-			}
-			return meta, next, nil
-		}
-		remaining = next
+	if rel, err := filepath.Rel(from, path); err == nil && !strings.HasPrefix(rel, "..") {
+		return filepath.Join(to, rel)
 	}
-	return nil, "", fmt.Errorf("unterminated skill frontmatter")
+	return path
 }
 
-// lenientFrontmatter reads name and description from frontmatter strict YAML
-// rejects (an unquoted ": " in a description, say), each top-level line
-// split at its first ": ". Nil when it has neither.
-func lenientFrontmatter(front string) map[string]any {
-	meta := map[string]any{}
-	for _, line := range strings.Split(front, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if line == "" || line[0] == ' ' || line[0] == '\t' || line[0] == '#' {
-			continue
-		}
-		key, value, ok := strings.Cut(line, ": ")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "name", "description":
-			value = strings.TrimSpace(value)
-			if len(value) >= 2 && (value[0] == '"' && value[len(value)-1] == '"' || value[0] == '\'' && value[len(value)-1] == '\'') {
-				value = value[1 : len(value)-1]
-			}
-			meta[key] = value
-		}
-	}
-	if len(meta) == 0 {
-		return nil
-	}
-	return meta
+// LoadAgentDir loads an agent directory as agentdir.Load does, except that
+// a bad skill in its skills/ is skipped (Snapshot.SkippedSkills) instead of
+// failing the load, as for host skill directories. Every Nanite entry point
+// loads an agent directory with it.
+func LoadAgentDir(dir string) (agentdir.Snapshot, error) {
+	return agentdir.LoadWith(dir, agentdir.LoadOptions{TolerantSkills: true})
 }
 
 // CheckSkills reports the skills of dir that would be skipped (for nanite

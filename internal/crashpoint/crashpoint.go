@@ -1,24 +1,22 @@
+//go:build crashpoint
+
 // Package crashpoint holds the process at a named point, for tests that kill
-// a real process there (SIGKILL) and check what a restart recovers. It does
-// nothing unless NANITE_TEST_CRASHPOINT names the point.
+// a real process there (SIGKILL) and check what a restart recovers. Only a
+// binary built with the crashpoint tag has it: go test -tags crashpoint. In
+// that build it does nothing unless NANITE_TEST_CRASHPOINT names the point;
+// in any other build Hit does nothing at all (off.go).
 package crashpoint
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 )
 
-// Env names the point to hold at.
-const Env = "NANITE_TEST_CRASHPOINT"
-
-// The points.
-const (
-	// FoldProjecting is inside the projection of a message that stores
-	// pending input: its transcript record is fsynced, its index transaction
-	// (which inserts the message and clears the input) not committed.
-	FoldProjecting = "fold-projecting"
-)
+// Enabled reports whether this build has crash points.
+const Enabled = true
 
 var at = os.Getenv(Env)
 
@@ -32,4 +30,16 @@ func Hit(name string) {
 	for {
 		time.Sleep(time.Hour)
 	}
+}
+
+var failed atomic.Bool
+
+// Fail returns an error the first time it is called at point name when Env
+// names it, and nil otherwise: a one-off failure to inject.
+func Fail(name string) error {
+	if at == "" || at != name || failed.Swap(true) {
+		return nil
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "nanite: crashpoint %s\n", name)
+	return errors.New("crashpoint " + name)
 }

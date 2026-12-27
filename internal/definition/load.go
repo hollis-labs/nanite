@@ -13,8 +13,9 @@ import (
 type Context struct{ Name, Text string }
 
 type Definition struct {
-	// SkippedSkills are skills of the global or host skills directories
-	// that could not be loaded; the session runs without them.
+	// SkippedSkills are skills of the agent directory's skills/ or of the
+	// global or host skills directories that could not be loaded; the session
+	// runs without them.
 	SkippedSkills   []SkippedSkill
 	ContextSettings authored.ContextSettings
 	Sampling        *sampling.Settings
@@ -37,11 +38,12 @@ type Definition struct {
 }
 
 func Load(dir, globalSkillsDir string) (Definition, error) {
-	snap, err := agentdir.Load(dir)
+	snap, err := LoadAgentDir(dir)
 	if err != nil {
 		return Definition{}, err
 	}
 	out := Definition{Snapshot: snap, Runtime: snap.Profile.Runtime, Skills: make(map[string]agentdir.SkillRef), GlobalSkills: make(map[string]agentdir.SkillRef)}
+	out.SkippedSkills = skippedSkills(snap.SkippedSkills, "", "")
 	if out.ContextSettings, err = authored.LoadContextSettings(snap.Definition); err != nil {
 		return Definition{}, err
 	}

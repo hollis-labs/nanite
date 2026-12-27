@@ -1,0 +1,13 @@
+[
+  {
+    "code": "legacy_steer_accepted",
+    "severity": "info",
+    "first": 5,
+    "last": 5,
+    "evidence": {
+      "line": "6",
+      "message": "s1",
+      "turn": "t1"
+    }
+  }
+]

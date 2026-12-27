@@ -8,8 +8,10 @@
 package crashpoint
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,4 +30,16 @@ func Hit(name string) {
 	for {
 		time.Sleep(time.Hour)
 	}
+}
+
+var failed atomic.Bool
+
+// Fail returns an error the first time it is called at point name when Env
+// names it, and nil otherwise: a one-off failure to inject.
+func Fail(name string) error {
+	if at == "" || at != name || failed.Swap(true) {
+		return nil
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "nanite: crashpoint %s\n", name)
+	return errors.New("crashpoint " + name)
 }

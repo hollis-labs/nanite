@@ -233,6 +233,18 @@ func steerHeld(t *testing.T, cp *crashProc, gw *holdGateway, cwd, text string) s
 	return sess.SessionID
 }
 
+// waitRequests waits until gw has taken n model requests.
+func waitRequests(t *testing.T, gw *holdGateway, n int) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for len(gw.requests()) < n && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(gw.requests()) < n {
+		t.Fatalf("%d model requests, want %d", len(gw.requests()), n)
+	}
+}
+
 // load replays the session to c (from empty) and returns the user inputs.
 func load(t *testing.T, cp *crashProc, c *restartClient, id, cwd string) []userInput {
 	t.Helper()

@@ -8,3 +8,6 @@ const Enabled = false
 
 // Hit does nothing: this build has no crash points.
 func Hit(string) {}
+
+// Fail returns nil: this build has no crash points.
+func Fail(string) error { return nil }

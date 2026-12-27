@@ -252,6 +252,10 @@ func (w *walker) sideband(i int, r record) bool {
 			return true
 		}
 		w.needsConversation(i, "pending input")
+	case subtypeInputVoid:
+		if r.UUID == "" {
+			w.add(CodeInvalidRecord, Unsafe, w.at(i), "the void input record names no input", "record", r.UUID)
+		}
 	default:
 		return false
 	}

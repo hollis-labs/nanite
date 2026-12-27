@@ -132,8 +132,18 @@ type pendingBody struct {
 // RecordInput makes steering input durable (one fsynced record) before the
 // turn acknowledges it. It stays pending until a message lists its ID in
 // Message.Inputs; one left after a crash is PendingInputs.
+//
+// A record exists only for input the turn took: when RecordInput fails, the
+// record may still be on disk (its index projection failed after the fsync),
+// so it is voided by a nanite.input.void record before the error returns,
+// and the caller answers that the input was not taken. Neither the live
+// index nor a replay of the transcript then finds it pending.
 func (j *Journal) RecordInput(in PendingInput) error {
-	return j.sideband("nanite.input.pending", in.ID, in.CreatedAt, pendingBody{TurnID: in.TurnID, Text: in.Text})
+	err := j.sideband("nanite.input.pending", in.ID, in.CreatedAt, pendingBody{TurnID: in.TurnID, Text: in.Text})
+	if err == nil {
+		return nil
+	}
+	return errors.Join(err, j.sideband("nanite.input.void", in.ID, time.Now().UTC(), struct{}{}))
 }
 
 // PendingInputs returns the conversation's input accepted and never stored,
@@ -290,6 +300,9 @@ func projectEntry(ctx context.Context, tx core.Tx, conversation string, entry tr
 		}
 
 	case "nanite.input.pending":
+		if err := crashpoint.Fail(crashpoint.PendingProjectionFails); err != nil {
+			return err
+		}
 		var in pendingBody
 		if err := json.Unmarshal(record.Payload, &in); err != nil {
 			return err
@@ -297,6 +310,11 @@ func projectEntry(ctx context.Context, tx core.Tx, conversation string, entry tr
 		if _, err := tx.ExecContext(ctx, `INSERT INTO pending_inputs(id,conversation_id,turn_id,text,seq,created_at)
   VALUES(?,?,?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM pending_inputs WHERE conversation_id=?),?) ON CONFLICT(id) DO NOTHING`,
 			record.UUID, conversation, in.TurnID, in.Text, conversation, format(record.Timestamp)); err != nil {
+			return err
+		}
+	case "nanite.input.void":
+		// Input whose record failed to commit: never pending (RecordInput).
+		if _, err := tx.ExecContext(ctx, "DELETE FROM pending_inputs WHERE id=? AND conversation_id=?", record.UUID, conversation); err != nil {
 			return err
 		}
 	case "nanite.turn.start", "nanite.turn.finish", "nanite.turn.interrupt", "nanite.turn.resume":

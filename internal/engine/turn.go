@@ -553,7 +553,7 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	// first) goes in ahead of this turn's text, in the message that clears
 	// it. A resumed turn never starts by itself, so this is the next turn the
 	// owner or host starts.
-	recovered, err := e.recoveredInput(ctx, info.ID, r.id)
+	recovered, err := e.recoveredInput(ctx, info.ID)
 	if err != nil {
 		return events.Result{}, err
 	}
@@ -716,18 +716,18 @@ func (x *execution) halt(ctx context.Context, text string) error {
 const RecoveredInputBlock = "nanite.recovered_input"
 
 // recoveredInput is the message that folds in the conversation's pending
-// input from turns other than turn: a text block (RecoveredInputBlock) per
-// input, oldest first, and their IDs. It has no Inputs when none is pending.
-func (e *Engine) recoveredInput(ctx context.Context, conversation, turn string) (store.Message, error) {
+// input: a text block (RecoveredInputBlock) per input, oldest first, and
+// their IDs. It has no Inputs when none is pending. Every pending input is
+// one a process stopped before storing, whatever turn took it: the turn
+// calling this takes no input of its own until after (openInput), and a
+// resumed turn has the ID of the interrupted one, whose input this is too.
+func (e *Engine) recoveredInput(ctx context.Context, conversation string) (store.Message, error) {
 	pending, err := e.cfg.Store.PendingInputs(ctx, conversation)
 	if err != nil {
 		return store.Message{}, err
 	}
 	out := store.Message{Role: "user"}
 	for _, in := range pending {
-		if in.TurnID == turn {
-			continue // this turn's own queue stores it
-		}
 		out.Inputs = append(out.Inputs, in.ID)
 		out.Blocks = append(out.Blocks, llmtypes.ContentBlock{Type: "text", Name: RecoveredInputBlock, Text: e.scrub.Text(in.Text)})
 	}

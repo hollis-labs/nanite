@@ -260,13 +260,13 @@ func NewNamed(spec Spec, cfg Config) (llmcontracts.Provider, error) {
 // keyRefs are the references the provider's key is looked for at, in
 // order: NANITE_PROVIDER_KEY_REF_<NAME>, then key_ref (else
 // keychain://nanite/provider/<name>).
-func (spec Spec) keyRefs() []keyRef {
+func (s Spec) keyRefs() []keyRef {
 	var refs []keyRef
-	if k, ok := envKeyRef(spec.Name); ok {
+	if k, ok := envKeyRef(s.Name); ok {
 		refs = append(refs, k)
 	}
-	if spec.KeyRef != "" {
-		return append(refs, keyRef{ref: spec.KeyRef, origin: "key_ref of provider " + spec.Name + " in providers.yaml"})
+	if s.KeyRef != "" {
+		return append(refs, keyRef{ref: s.KeyRef, origin: "key_ref of provider " + s.Name + " in providers.yaml"})
 	}
-	return append(refs, keyRef{ref: "keychain://nanite/provider/" + spec.Name, origin: "the keychain"})
+	return append(refs, keyRef{ref: "keychain://nanite/provider/" + s.Name, origin: "the keychain"})
 }

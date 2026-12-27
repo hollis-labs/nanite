@@ -139,7 +139,7 @@ func gatewayAgent(t *testing.T, g *fakeGateway) (*testHost, string) {
 use:
   chat: {provider: station-claude, model: anthropic-sonnet}
 `, g.root(), key)
-	if err := os.WriteFile(filepath.Join(root, "providers.yaml"), []byte(providers), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "providers.yaml"), []byte(providers), 0o600); err != nil { // #nosec G703 -- the test's temporary agent directory.
 		t.Fatal(err)
 	}
 	return h, root
@@ -260,7 +260,7 @@ func TestGatewayModelsRouteByProvider(t *testing.T) {
 func TestGatewayMisconfigurationHints(t *testing.T) {
 	g := newFakeGateway(t)
 	h, root := gatewayAgent(t, g)
-	raw, err := os.ReadFile(filepath.Join(root, "providers.yaml"))
+	raw, err := os.ReadFile(filepath.Join(root, "providers.yaml")) // #nosec G304 -- the test's temporary agent directory.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestGatewayMisconfigurationHints(t *testing.T) {
     models: [anthropic-sonnet]
 `, g.root(), key)
 	providers := strings.Replace(string(raw), "use:\n", extra+"use:\n", 1)
-	if err := os.WriteFile(filepath.Join(root, "providers.yaml"), []byte(providers), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "providers.yaml"), []byte(providers), 0o600); err != nil { // #nosec G703 -- the test's temporary agent directory.
 		t.Fatal(err)
 	}
 	a := New(h)
@@ -320,7 +320,7 @@ func TestGatewayMisconfigurationHints(t *testing.T) {
 func TestGatewayHomeWithoutModelsLists(t *testing.T) {
 	g := newFakeGateway(t)
 	h, root := gatewayAgent(t, g)
-	raw, err := os.ReadFile(filepath.Join(root, "providers.yaml"))
+	raw, err := os.ReadFile(filepath.Join(root, "providers.yaml")) // #nosec G304 -- the test's temporary agent directory.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestGatewayHomeWithoutModelsLists(t *testing.T) {
 			kept = append(kept, line)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(root, "providers.yaml"), []byte(strings.Join(kept, "\n")), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "providers.yaml"), []byte(strings.Join(kept, "\n")), 0o600); err != nil { // #nosec G703 -- the test's temporary agent directory.
 		t.Fatal(err)
 	}
 	t.Setenv("NANITE_PROVIDER_KEY_REF_ANTHROPIC", "")

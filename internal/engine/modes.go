@@ -92,11 +92,11 @@ func (m *modePDP) current() (*permission.RulePDP, error) {
 }
 
 // Evaluate decides with the current mode's rules; a mode whose rules do not
-// build fails closed.
+// build fails closed (a deny and the error, which the evaluator also denies).
 func (m *modePDP) Evaluate(ctx context.Context, req policy.Request) (policy.Decision, error) {
 	p, err := m.current()
 	if err != nil {
-		return policy.Decision{Effect: policy.Deny, Reason: "permission rules: " + err.Error()}, nil
+		return policy.Decision{Effect: policy.Deny, Reason: "permission rules: " + err.Error()}, err
 	}
 	return p.Evaluate(ctx, req)
 }

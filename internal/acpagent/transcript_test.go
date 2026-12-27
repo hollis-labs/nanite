@@ -91,7 +91,6 @@ func toolUse(id, name, input string) fake.Response {
 type recorder struct {
 	mu     sync.Mutex
 	frames []string
-	subs   []string // replaced with "<cwd>" and friends
 }
 
 func (r *recorder) observe(dir acp.Direction, frame []byte) {
@@ -133,12 +132,12 @@ func checkFixture(t *testing.T, name string, got []byte) {
 	t.Helper()
 	path := filepath.Join("testdata", name)
 	if *updateFixtures {
-		if err := os.WriteFile(path, got, 0o644); err != nil {
+		if err := os.WriteFile(path, got, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	want, err := os.ReadFile(path)
+	want, err := os.ReadFile(path) // #nosec G304 -- a fixture under testdata named by the test.
 	if err != nil {
 		t.Fatalf("%v (record it with go test ./internal/acpagent -run %s -update-fixtures)", err, t.Name())
 	}

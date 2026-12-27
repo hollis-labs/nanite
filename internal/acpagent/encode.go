@@ -137,7 +137,8 @@ func (e *encoder) event(ctx context.Context, ev chatstream.Event) error {
 		var in struct {
 			Text string `json:"text"`
 		}
-		if json.Unmarshal(ev.Value, &in) != nil || in.Text == "" {
+		_ = json.Unmarshal(ev.Value, &in) // a malformed activity has no text and is not sent
+		if in.Text == "" {
 			return nil
 		}
 		return e.s.Update(ctx, acp.UserText(in.Text))

@@ -51,6 +51,8 @@ github.com/hollis-labs/libs/agent/acp v0.1.1-0.20261227151135-f599678182cd h1:6W
 github.com/hollis-labs/libs/agent/acp v0.1.1-0.20261227151135-f599678182cd/go.mod h1:dm3TFhcccuGst5QEgtugAyBK1gw7GKrLNo/Bnzf1jsQ=
 github.com/hollis-labs/libs/agent/acp v0.1.1-0.20261227160012-b6b35f43a75d h1:W56OToiDyxCJoKVwiNjr+GhcdTcL1dMfgHhK6/9o5wc=
 github.com/hollis-labs/libs/agent/acp v0.1.1-0.20261227160012-b6b35f43a75d/go.mod h1:dm3TFhcccuGst5QEgtugAyBK1gw7GKrLNo/Bnzf1jsQ=
+github.com/hollis-labs/libs/agent/acp v0.1.1-0.20261227162141-ad5063e8f3b9 h1:mn+P5W2ix2w6UoqQ5Nxo+WPeIo1pGQ1iSMDepYEFBA8=
+github.com/hollis-labs/libs/agent/acp v0.1.1-0.20261227162141-ad5063e8f3b9/go.mod h1:dm3TFhcccuGst5QEgtugAyBK1gw7GKrLNo/Bnzf1jsQ=
 github.com/hollis-labs/libs/agent/agentdir v0.7.0 h1:78diQ02kcOPYdL7UU9i77A21JXh4HYxySCt8OvdjvHc=
 github.com/hollis-labs/libs/agent/agentdir v0.7.0/go.mod h1:MCikgc+Fc49QRuVXXA/QbPNEKNCOV2a7JoEJAgcHbRs=
 github.com/hollis-labs/libs/agent/chat v0.4.0 h1:zijzXskl86S6xjBYUFnU52QJ4PvUZZIJISe2nZElO70=

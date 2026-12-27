@@ -311,3 +311,94 @@ func TestSteeringForEndedTurnReachesNoLaterTurn(t *testing.T) {
 		t.Errorf("stored user messages %q: A's steer must be nowhere, B's once", got)
 	}
 }
+
+// The same across a close and resume: a steer for turn A, delivered after
+// A ended (cancelled, or finished) and the session was closed, resumed and
+// runs turn B, answers promptRequired, and B never sees it (re-review of
+// libs b6b35f43: turns restarted their numbering on resume).
+func TestSteeringForTurnBeforeResumeReachesNoLaterTurn(t *testing.T) {
+	for _, cancelA := range []bool{true, false} {
+		name := "A finished"
+		if cancelA {
+			name = "A cancelled"
+		}
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			var seen []string
+			asked := make(chan int, 4)
+			model := &scriptedModel{
+				before: func(i int) { asked <- i },
+				reply: func(i int, req llmtypes.ChatRequest) fake.Response {
+					mu.Lock()
+					seen = append(seen, lastUserText(req))
+					mu.Unlock()
+					if i == 0 && !cancelA {
+						return fake.Text("A done")
+					}
+					return fake.Response{Stall: true}
+				}}
+			a, _ := steeringAgent(t, model)
+			loaded := &client{}
+			conn, _, _ := recordedConn(t, a, loaded)
+			cwd := t.TempDir()
+			sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: cwd})
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt := func(text string) chan acp.PromptResponse {
+				out := make(chan acp.PromptResponse, 1)
+				go func() {
+					resp, _ := conn.Prompt(t.Context(), acp.PromptRequest{SessionID: sess.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock(text)}})
+					out <- resp
+				}()
+				return out
+			}
+			doneA := prompt("turn A")
+			turnA := runningTurn(t, a, sess.SessionID, acp.Turn{})
+			<-asked
+			if cancelA {
+				if err := conn.Cancel(t.Context(), sess.SessionID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			<-doneA
+			if err := conn.CloseSession(t.Context(), sess.SessionID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.ResumeSession(t.Context(), acp.ResumeSessionRequest{SessionID: sess.SessionID, Cwd: cwd}); err != nil {
+				t.Fatal(err)
+			}
+			doneB := prompt("turn B")
+			turnB := runningTurn(t, a, sess.SessionID, turnA)
+			<-asked
+			if turnB == turnA {
+				t.Fatalf("the resumed session's turn equals A's: %v", turnB)
+			}
+			if r, err := a.steerTurn(sess.SessionID, turnA, "for A only"); err != nil || r.Outcome != acp.SteeringPromptRequired {
+				t.Fatalf("late steer for A = %+v, %v; want promptRequired", r, err)
+			}
+			if r, err := a.steerTurn(sess.SessionID, turnB, "for B"); err != nil || r.Outcome != acp.SteeringInjected {
+				t.Fatalf("steer for B = %+v, %v", r, err)
+			}
+			if err := conn.Cancel(t.Context(), sess.SessionID); err != nil {
+				t.Fatal(err)
+			}
+			<-doneB
+			loaded.mu.Lock()
+			loaded.updates = nil
+			loaded.mu.Unlock()
+			if _, err := conn.LoadSession(t.Context(), acp.LoadSessionRequest{SessionID: sess.SessionID, Cwd: cwd}); err != nil {
+				t.Fatal(err)
+			}
+			got := userChunks(loaded)
+			if slices.Contains(got, "for A only") || !slices.Equal(got, []string{"turn A", "turn B", "for B"}) {
+				t.Errorf("stored user messages %q: A's steer must be nowhere, B's once", got)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if slices.ContainsFunc(seen, func(s string) bool { return strings.Contains(s, "for A only") }) {
+				t.Errorf("the model saw A's steer: %q", seen)
+			}
+		})
+	}
+}

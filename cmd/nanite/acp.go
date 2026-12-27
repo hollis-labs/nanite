@@ -20,6 +20,7 @@ import (
 	"github.com/hollis-labs/substrate/modules/logging"
 	"github.com/hollis-labs/substrate/modules/policy"
 	"github.com/hollis-labs/substrate/modules/secrets"
+	"github.com/spf13/cobra"
 )
 
 const acpUsage = `usage: nanite acp [-C <agent-directory>]
@@ -29,6 +30,19 @@ Serves Nanite as an ACP agent (Agent Client Protocol v1) on stdin and stdout
 session's cwd. Without it, a session whose cwd is an agent directory runs that
 agent; any other cwd is a workspace, run by the Nanite home (NANITE_HOME,
 default ~/.nanite) as the CLI's workspace mode does.`
+
+// acpCommand lists `nanite acp` in the root's help. runArgs serves acp before
+// the root runs (each ACP session picks its own agent), so this command
+// never runs; `nanite help acp` shows acpUsage.
+func acpCommand() *cobra.Command {
+	return &cobra.Command{Use: "acp [-C <agent-directory>]", Short: "Serve Nanite as an ACP agent on stdin and stdout (docs/acp.md)",
+		Long: acpUsage, Args: cobra.ArbitraryArgs, DisableFlagParsing: true,
+		// Never reached: runArgs serves acp first. A RunE lists it under
+		// Available Commands rather than as a help topic.
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runACP(cmd.Context(), ".", false, args)
+		}}
+}
 
 // runACP serves `nanite acp`. Standard output carries the protocol only: the
 // rest of the process writes to standard error.
@@ -149,7 +163,7 @@ func (h *acpHost) Open(ctx context.Context, id, cwd string, servers []acp.MCPSer
 	logger, _ := value.(*slog.Logger)
 	// As the CLI opens its agent (openAgent), less the substrate store: each
 	// session's agent opens the store in its own data directory.
-	o := agent.Options{Dir: dir, DecisionID: os.Getenv("NANITE_DECISION_ID"), WorkDir: cwd, Logger: logger, Builtins: agent.AllBuiltins(), TraceFiles: true,
+	o := agent.Options{Dir: dir, DecisionID: os.Getenv("NANITE_DECISION_ID"), WorkDir: cwd, Logger: logger, Builtins: agent.AllBuiltins(), TraceFiles: true, KeyProbe: keyHas(h.app),
 		Secrets: secrets.Resolver(h.app), PDP: appPDP{policy.From(h.app)}, Gateway: gw}
 	var base projectConfig
 	if ws != nil {

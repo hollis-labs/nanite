@@ -131,7 +131,7 @@ func openAgent(cmd *cobra.Command, app *module.App, dir string, gate agent.Gate,
 	value, _ := app.Value(logging.Key)
 	logger, _ := value.(*slog.Logger)
 	// The terminal agent gets every built-in group, whatever kind its directory declares.
-	opts := agent.Options{Dir: dir, DecisionID: os.Getenv("NANITE_DECISION_ID"), Store: database.From(app), Gate: gate, Logger: logger, Events: sink, Builtins: agent.AllBuiltins(), TraceFiles: true,
+	opts := agent.Options{Dir: dir, DecisionID: os.Getenv("NANITE_DECISION_ID"), Store: database.From(app), Gate: gate, Logger: logger, Events: sink, Builtins: agent.AllBuiltins(), TraceFiles: true, KeyProbe: keyHas(app),
 		Secrets: secrets.Resolver(app), PDP: appPDP{policy.From(app)}, Gateway: gw,
 	}
 	for _, f := range adjust {
@@ -151,7 +151,7 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 	root := cli.Root(app)
 	stopCmd := &cobra.Command{Use: "stop --all", Short: "Cancel all work in the running agent; reopen it to accept work again", Args: cobra.NoArgs}
 	stopCmd.Flags().Bool("all", false, "Stop all turns, subtasks and background jobs")
-	root.AddCommand(stopCmd, toolsCommand(dir), agentsCommand(), authCommand(app, dir))
+	root.AddCommand(stopCmd, acpCommand(), toolsCommand(dir), agentsCommand(), authCommand(app, dir))
 	root.Version = naniteVersion()
 	root.SetVersionTemplate("{{.Version}} (Nanite)\n")
 	root.SilenceUsage = true

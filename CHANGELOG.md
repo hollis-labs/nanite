@@ -1,7 +1,51 @@
 # Changelog
 
-## Unreleased
+## 0.23.0
 
+`nanite acp` as a full Tether ACP runtime (Torque CW-20261227-0069): steering, the `model` and
+`effort` config options, session modes, and seat setup from the environment.
+
+- **Seat credentials from the environment.** `NANITE_PROVIDER_KEY_REF_<PROVIDER>` (for example
+  `NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///srv/seat/llm.token`) names a provider's key reference
+  and is tried before the gateway reference, the configuration file and the keychain, so a seat
+  with a private `HOME` needs only its environment. `NANITE_GATEWAY_*` work as before. A key that
+  cannot be found is an error that names these options (never a value). `nanite --help` lists
+  `acp`. [Running in a Tether seat](docs/acp.md#running-in-a-tether-seat) documents the command,
+  state directory and credential recipes.
+- **ACP session modes.** session/new, load and resume list `modes` (`default`, `accept-edits`,
+  `plan`, `yolo`, Nanite's permission modes) and `session/set_mode` sets the session's mode,
+  kept with the conversation and applied from the next tool decision, in a running turn and its
+  subtasks too, with a `current_mode_update`. Explicit permission denies hold in every mode,
+  `yolo` included. Embedders set it with `Choices.PermissionMode`. See
+  [session modes](docs/acp.md#session-modes).
+- **ACP config options `model` and `effort`.** session/new, load and resume list them, and
+  `session/set_config_option` sets them for the session from its next turn; they persist with the
+  conversation. Effort reaches Anthropic's adaptive-thinking models (Claude 4.6 and later) as
+  `thinking: {type: adaptive}` with `output_config.effort`, whose thinking blocks the adapter now
+  keeps without the interleaved-thinking beta; older Claude models get a thinking budget (none,
+  8k, 20k) and OpenAI reasoning models an effort. With no effort chosen nothing is sent, as before.
+  Embedders get `Conversation.Choices` and `SetChoices`, `Options.Models`, `Options.Effort`,
+  `ErrInvalidChoice` and the `Effort*` constants; the context manifest records `effort`. See
+  [config options](docs/acp.md#config-options).
+  Model ids are `<provider>/<model>` (`station/go-gpt`): the option lists every providers.yaml
+  provider's models (from `use`, subtask variants and a provider's new `models` list), and a
+  choice routes the next turn through its provider's wire, `base_url` and key; the session keeps
+  the qualified id. A built-in provider's model family is offered only where its key is found
+  (`Options.KeyProbe`, as `auth status` checks it). Effort lists only the levels the model takes,
+  and a model switch the effort does not suit resets it to `default`. Choice changes are applied
+  one at a time (`Conversation.UpdateChoices`). A gateway refusal from a misconfigured provider (`model_not_available` on the
+  wrong wire, or an Anthropic-wire `base_url` ending in `/v1`) says what to check.
+- **ACP steering.** `nanite acp` advertises `_meta.steering.supported` in the initialize result
+  and serves `_session/steering`: input sent during a turn joins it (`injected`) and goes to the
+  model with its next request; with no turn running the answer is `promptRequired`. Embedders
+  get `agent.Run.Inject`, `agent.ErrInputClosed`, the `agent.InputInjected` event and
+  `chatrunner.Injector`. Requires `libs/agent/acp` with the steering extension. See
+  [ACP steering](docs/acp.md#steering).
+- **Key references never echo a value.** A value in `NANITE_PROVIDER_KEY_REF_<PROVIDER>`,
+  `NANITE_GATEWAY_KEY_REF` or a `key_ref` that is not a `file://`, `keychain://` or `env://`
+  reference is never used as a key and never shown: `auth status` (text and `--json`) and errors
+  name the setting with `<redacted: not a key reference>`. A providers.yaml provider's missing-key
+  hint names only what that provider resolves.
 - **`write_file` creates missing parent directories.** Writing `replies/x.md` into a workspace
   without `replies/` used to fail with `openat replies/.nanite-write-<id>: no such file or
   directory`; it now creates the directories, as Claude Code's and OpenCode's write tools do. They
@@ -11,6 +55,20 @@
   should be, or a directory that cannot be written, is reported by its workspace path, and write
   errors name the requested file instead of the temporary one. `edit_file` only edits existing
   files and is unchanged.
+- **Explicit permission denies hold across modes, and Bash globs are anchored (#126).**
+
+Dependencies: `libs/agent/acp` v0.2.0 (the steering extension). The Substrate BOM bump to acp
+v0.2.0 is hollis-labs/substrate#115; Nanite's Substrate pin is not moved in this release (the
+newer Substrate BOM also moves `libs/agent/chat` to v0.4.1), so `substrate pins check --app .`
+reports the acp pin ahead of the pinned BOM. Fix forward in 0.23.1.
+
+Known follow-ups (0.23.1): a per-provider and per-model `effort` hint for gateway aliases; a
+restart-then-resume regression run with a second process; the Substrate pin and `project.yaml`
+alignment with `agent/chat` v0.4.1; the libs `agent/acp` CHANGELOG heading for v0.2.0; and
+post-release review findings.
+
+## 0.22.0
+
 - **Workspace boot and evaluation controls.** The public `workspace` package
   exposes CLI discovery and defaults. Workspace runs discover fallback
   skill folders. Agent profiles can select base prompts by model and child

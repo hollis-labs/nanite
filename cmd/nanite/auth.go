@@ -70,7 +70,11 @@ func authCommand(app *module.App, dir string) *cobra.Command {
 				return err
 			}
 			_, _ = fmt.Fprintf(out, "%s: no key found (tried %v)\n", st.Provider, st.Tried)
-			return fmt.Errorf("no %s provider key: store one at keychain://nanite/provider/%s or set nanite.gateway.key_ref", st.Provider, st.Provider)
+			if named != nil {
+				// A providers.yaml provider resolves only its own references.
+				return fmt.Errorf("no %s provider key: %s", st.Provider, provider.NamedKeyHelp(named.Name, named.KeyEnv))
+			}
+			return fmt.Errorf("no %s provider key: store one at keychain://nanite/provider/%s, set nanite.gateway.key_ref, or %s", st.Provider, st.Provider, provider.KeyHelp(st.Provider, provider.BuiltinKeyEnv(st.Provider)))
 		}}
 	status.Flags().BoolVar(&asJSON, "json", false, "Print JSON (exit status 0 either way; see loggedIn)")
 	auth.AddCommand(status)

@@ -81,6 +81,11 @@ type Spec struct {
 	// compatible server that rejects them.
 	DisableAnthropicBeta bool `yaml:"disable_anthropic_beta,omitempty" json:"disable_anthropic_beta,omitempty"`
 	DisableCacheControl  bool `yaml:"disable_cache_control,omitempty" json:"disable_cache_control,omitempty"`
+	// Models are the models this provider serves on its wire, offered as a
+	// conversation's model choice (an ACP session's model option) besides
+	// the ones the use section names. A gateway whose aliases each speak one
+	// wire is one provider per wire, each listing its aliases.
+	Models []string `yaml:"models,omitempty" json:"models,omitempty"`
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -119,6 +124,16 @@ func (s Spec) Validate() error {
 	}
 	if s.Auth == AuthNone && (s.KeyRef != "" || s.KeyEnv != "") {
 		return fmt.Errorf("provider %s: auth none takes no key_ref or key_env", s.Name)
+	}
+	seen := map[string]bool{}
+	for _, m := range s.Models {
+		if strings.TrimSpace(m) == "" || strings.TrimSpace(m) != m {
+			return fmt.Errorf("provider %s: models must be non-empty names without surrounding spaces", s.Name)
+		}
+		if seen[m] {
+			return fmt.Errorf("provider %s: model %q is listed twice", s.Name, m)
+		}
+		seen[m] = true
 	}
 	if u, err := url.Parse(s.BaseURL); err != nil || u.Host == "" {
 		return fmt.Errorf("provider %s: base_url must be an http(s) URL", s.Name)
@@ -182,15 +197,19 @@ func NewNamed(spec Spec, cfg Config) (llmcontracts.Provider, error) {
 		resolver = secrets.New()
 	}
 	load := func(ctx context.Context) (string, error) {
-		ref := spec.KeyRef
-		if ref == "" {
-			ref = "keychain://nanite/provider/" + spec.Name
-		}
-		resolved, err := resolver.Resolve(ctx, ref)
-		if err == nil {
-			value := resolved.Secret.Reveal()
-			cfg.Redactor.Add("provider key", value)
-			return value, nil
+		var failures []error
+		for _, k := range spec.keyRefs() {
+			if !validKeyRef(k.ref) {
+				failures = append(failures, k.invalid())
+				continue
+			}
+			resolved, err := resolver.Resolve(ctx, k.ref)
+			if err == nil {
+				value := resolved.Secret.Reveal()
+				cfg.Redactor.Add("provider key", value)
+				return value, nil
+			}
+			failures = append(failures, err)
 		}
 		if spec.KeyEnv != "" && os.Getenv("NANITE_PROVIDER_KEY_ENV") == "1" {
 			if value := os.Getenv(spec.KeyEnv); value != "" {
@@ -198,7 +217,7 @@ func NewNamed(spec Spec, cfg Config) (llmcontracts.Provider, error) {
 				return value, nil
 			}
 		}
-		return "", fmt.Errorf("resolve %s provider key: %w", spec.Name, errors.Join(err))
+		return "", fmt.Errorf("resolve %s provider key: %w (%s)", spec.Name, errors.Join(failures...), NamedKeyHelp(spec.Name, spec.KeyEnv))
 	}
 	settings := spec.settings()
 	keyless := spec.Auth == AuthNone
@@ -236,4 +255,18 @@ func NewNamed(spec Spec, cfg Config) (llmcontracts.Provider, error) {
 		}
 		return client, nil
 	}
+}
+
+// keyRefs are the references the provider's key is looked for at, in
+// order: NANITE_PROVIDER_KEY_REF_<NAME>, then key_ref (else
+// keychain://nanite/provider/<name>).
+func (s Spec) keyRefs() []keyRef {
+	var refs []keyRef
+	if k, ok := envKeyRef(s.Name); ok {
+		refs = append(refs, k)
+	}
+	if s.KeyRef != "" {
+		return append(refs, keyRef{ref: s.KeyRef, origin: "key_ref of provider " + s.Name + " in providers.yaml"})
+	}
+	return append(refs, keyRef{ref: "keychain://nanite/provider/" + s.Name, origin: "the keychain"})
 }

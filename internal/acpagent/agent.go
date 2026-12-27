@@ -19,6 +19,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,7 +48,8 @@ type Host interface {
 }
 
 // Agent is the acp.Agent. It also serves session/load, session/resume (with
-// replay) and session/close.
+// replay), session/close, session/set_config_option (model and effort),
+// session/set_mode (the permission mode) and steering (_session/steering).
 type Agent struct {
 	host  Host
 	newID func() string // the session ids; tests replace store.NewID
@@ -63,13 +66,61 @@ type session struct {
 	servers      []acp.MCPServer
 	runner       *chatrunner.Runner // nil when another session holds its key
 	busy         bool               // a turn or a replay is using runner
+	turn         *turn              // the running turn, nil between turns
+}
+
+// turn is a running prompt, for steering: input that arrives before its run
+// has started is held and given to the run when it starts.
+type turn struct {
+	id   acp.Turn // the ACP turn this prompt is
+	mu   sync.Mutex
+	run  chatrunner.Injector
+	held []string
+	done bool
+}
+
+// inject gives text to the turn and reports whether it took it.
+func (t *turn) inject(text string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch {
+	case t.done:
+		return false
+	case t.run == nil:
+		t.held = append(t.held, text)
+		return true
+	}
+	return t.run.Inject(text) == nil
+}
+
+// start gives the turn its run and the run what was held. The run has not
+// asked the model anything yet, so it takes all of it.
+func (t *turn) start(run chatrunner.Injector) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.run = run
+	var errs []error
+	for _, text := range t.held {
+		errs = append(errs, run.Inject(text))
+	}
+	t.held = nil
+	return errors.Join(errs...)
+}
+
+func (t *turn) end() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.done = true
 }
 
 var (
-	_ acp.Agent          = (*Agent)(nil)
-	_ acp.SessionLoader  = (*Agent)(nil)
-	_ acp.SessionResumer = (*Agent)(nil)
-	_ acp.SessionCloser  = (*Agent)(nil)
+	_ acp.Agent              = (*Agent)(nil)
+	_ acp.SessionLoader      = (*Agent)(nil)
+	_ acp.SessionResumer     = (*Agent)(nil)
+	_ acp.SessionCloser      = (*Agent)(nil)
+	_ acp.Steerer            = (*Agent)(nil)
+	_ acp.ConfigOptionSetter = (*Agent)(nil)
+	_ acp.ModeSetter         = (*Agent)(nil)
 )
 
 // New returns an Agent over host.
@@ -117,50 +168,58 @@ func (a *Agent) NewSession(ctx context.Context, req acp.NewSessionRequest) (acp.
 		return acp.NewSessionResponse{}, err
 	}
 	defer release()
-	if _, err := r.Agent().EnsureConversation(ctx, r.ConversationOf(id)); err != nil {
+	c, err := r.Agent().EnsureConversation(ctx, r.ConversationOf(id))
+	if err != nil {
 		return acp.NewSessionResponse{}, err
 	}
-	return acp.NewSessionResponse{SessionID: id}, nil
+	st, err := stateOf(ctx, c)
+	if err != nil {
+		return acp.NewSessionResponse{}, err
+	}
+	return acp.NewSessionResponse{SessionID: id, ConfigOptions: st.config, Modes: st.modes}, nil
 }
 
 // LoadSession implements acp.SessionLoader: the session's transcript is
 // replayed before the answer.
 func (a *Agent) LoadSession(ctx context.Context, as *acp.Session, req acp.LoadSessionRequest) (acp.LoadSessionResponse, error) {
-	return acp.LoadSessionResponse{}, a.reattach(ctx, as, req.SessionID, req.Cwd, req.MCPServers, true)
+	st, err := a.reattach(ctx, as, req.SessionID, req.Cwd, req.MCPServers, true)
+	return acp.LoadSessionResponse{ConfigOptions: st.config, Modes: st.modes}, err
 }
 
 // ResumeSession implements acp.SessionResumer: the transcript is replayed only
 // when the client asked with replayFrom (the server passes it on only when
 // replay is advertised or the connection is v2).
 func (a *Agent) ResumeSession(ctx context.Context, as *acp.Session, req acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
-	return acp.ResumeSessionResponse{}, a.reattach(ctx, as, req.SessionID, req.Cwd, req.MCPServers, req.ReplayFrom != nil)
+	st, err := a.reattach(ctx, as, req.SessionID, req.Cwd, req.MCPServers, req.ReplayFrom != nil)
+	return acp.ResumeSessionResponse{ConfigOptions: st.config, Modes: st.modes}, err
 }
 
-func (a *Agent) reattach(ctx context.Context, as *acp.Session, id, cwd string, servers []acp.MCPServer, replay bool) error {
+func (a *Agent) reattach(ctx context.Context, as *acp.Session, id, cwd string, servers []acp.MCPServer, replay bool) (sessionState, error) {
 	s, err := a.attach(ctx, id, cwd, servers, false)
 	if err != nil {
-		return err
+		return sessionState{}, err
 	}
 	r, release, err := a.acquire(ctx, s)
 	if err != nil {
-		return err
+		return sessionState{}, err
 	}
 	defer release()
 	c, err := r.Agent().Conversation(ctx, r.ConversationOf(id))
 	if errors.Is(err, store.ErrNoConversation) {
-		return acp.ErrUnknownSession(id)
+		return sessionState{}, acp.ErrUnknownSession(id)
 	}
 	if err != nil {
-		return err
+		return sessionState{}, err
 	}
-	if !replay {
-		return nil
+	st, err := stateOf(ctx, c)
+	if err != nil || !replay {
+		return st, err
 	}
 	history, err := c.History(ctx)
 	if err != nil {
-		return err
+		return sessionState{}, err
 	}
-	return replayHistory(ctx, as, history)
+	return st, replayHistory(ctx, as, history)
 }
 
 // CloseSession implements acp.SessionCloser: the session's runner is closed.
@@ -292,17 +351,64 @@ func (a *Agent) Prompt(ctx context.Context, as *acp.Session, req acp.PromptReque
 		return acp.PromptResponse{}, err
 	}
 	defer release()
+	t := &turn{}
+	t.id, _ = acp.TurnOf(ctx)
 	a.mu.Lock()
 	a.runs++
 	runID := fmt.Sprintf("acp-%s-%d", s.id, a.runs)
+	s.turn = t
 	a.mu.Unlock()
+	defer func() {
+		t.end()
+		a.mu.Lock()
+		if s.turn == t {
+			s.turn = nil
+		}
+		a.mu.Unlock()
+	}()
 	// The run is cancelled with Cancel, so that it ends with its own
 	// terminal event; Server answers "cancelled" whatever this returns.
 	run, err := r.Start(context.WithoutCancel(ctx), chat.Turn{ConversationID: s.id, RunID: runID, Text: promptText(req.Prompt)})
 	if err != nil {
 		return acp.PromptResponse{}, err
 	}
+	if in, ok := run.(chatrunner.Injector); ok {
+		if err := t.start(in); err != nil {
+			// The run ended before it could take what was held.
+			slog.Warn("acpagent: steering input held for the turn was not taken", "session", s.id, "error", err.Error())
+		}
+	} else {
+		t.end()
+	}
 	stop := context.AfterFunc(ctx, run.Cancel)
 	defer stop()
 	return newEncoder(as, run).turn(ctx)
+}
+
+// Steer implements acp.Steerer: the input joins the session's running turn
+// if it is the turn the steer arrived for, which sends it with its next
+// model request (chatrunner.Injector). A steer for a turn that has ended,
+// or one that is ending, answers promptRequired, so the client sends the
+// input as a prompt; it never reaches a later turn.
+func (a *Agent) Steer(_ context.Context, as *acp.Session, target acp.Turn, req acp.SteeringRequest) (acp.SteeringResponse, error) {
+	text := promptText(req.Prompt)
+	if strings.TrimSpace(text) == "" {
+		return acp.SteeringResponse{}, acp.ErrInvalidParams("the steering prompt has no text")
+	}
+	return a.steerTurn(as.ID(), target, text)
+}
+
+// steerTurn gives text to session id's running turn if it is target.
+func (a *Agent) steerTurn(id string, target acp.Turn, text string) (acp.SteeringResponse, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return acp.SteeringResponse{}, err
+	}
+	a.mu.Lock()
+	t := s.turn
+	a.mu.Unlock()
+	if t == nil || target.IsZero() || t.id != target || !t.inject(text) {
+		return acp.SteeringResponse{Outcome: acp.SteeringPromptRequired}, nil
+	}
+	return acp.SteeringResponse{Outcome: acp.SteeringInjected}, nil
 }

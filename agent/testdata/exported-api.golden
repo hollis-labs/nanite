@@ -66,6 +66,18 @@ const BuiltinSubtasks github.com/hollis-labs/nanite/internal/tools.BuiltinGroup
 const BuiltinTools github.com/hollis-labs/nanite/internal/tools.BuiltinGroup
 type Capabilities struct
   field ToolPolicy bool
+type ChoiceState = github.com/hollis-labs/nanite/internal/engine.ChoiceState struct
+  field Model string
+  field Models []github.com/hollis-labs/nanite/internal/engine.ModelChoice
+  field Effort string
+  field Efforts []string
+  field Mode string
+  field Modes []string
+  field Chosen github.com/hollis-labs/nanite/internal/engine.Choices
+type Choices = github.com/hollis-labs/nanite/internal/engine.Choices struct
+  field Model string
+  field Effort string
+  field PermissionMode string
 type Compacted = github.com/hollis-labs/nanite/internal/events.Compacted struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
   field Before int
@@ -89,6 +101,7 @@ type ContextManifest = github.com/hollis-labs/nanite/internal/events.ContextMani
   field BasePromptDigest string
   field Provider string
   field Model string
+  field Effort string
   field SkillsLoaded []string
   field SkillsFetched []string
   field Tools []string
@@ -102,6 +115,7 @@ type ContextRecorded = github.com/hollis-labs/nanite/internal/events.ContextReco
 type Conversation struct
   (*Conversation) AcceptSuggestion(ctx context.Context, suggestion SteerVerdict, view string) error
   (*Conversation) CheckIntegrity(ctx context.Context) (IntegrityReport, error)
+  (*Conversation) Choices(ctx context.Context) (ChoiceState, error)
   (*Conversation) Discard(ctx context.Context) error
   (*Conversation) Dispatch(ctx context.Context, starts []DispatchStart, policies ...*ToolPolicy) (*Run, error)
   (*Conversation) Fork(ctx context.Context, throughTurnID string) (*Conversation, error)
@@ -119,11 +133,13 @@ type Conversation struct
   (*Conversation) Resume(ctx context.Context) (*Run, error)
   (*Conversation) SearchHistory(ctx context.Context, query string, k int) ([]HistoryHit, error)
   (*Conversation) Send(ctx context.Context, in Input) (*Run, error)
+  (*Conversation) SetChoices(ctx context.Context, choices Choices) error
   (*Conversation) SetHostState(ctx context.Context, key string, value string) error
   (*Conversation) SetMode(ctx context.Context, name string) error
   (*Conversation) Steer(ctx context.Context, in Input) (*PreparedSteer, error)
   (*Conversation) SteerEvent(ctx context.Context, topic string) (HostFired, error)
   (*Conversation) SteerFocus(ctx context.Context, view string) (HostFired, error)
+  (*Conversation) UpdateChoices(ctx context.Context, update func(*Choices)) (ChoiceState, error)
   (*Conversation) Verify(ctx context.Context) error
   (*Conversation) WithdrawQueuedNotice(ctx context.Context, key string) error
 type ConversationInfo = github.com/hollis-labs/nanite/internal/store.Conversation struct
@@ -149,10 +165,15 @@ type Dispatched = github.com/hollis-labs/nanite/internal/events.Dispatched struc
   field Result encoding/json.RawMessage
   field IsError bool
   field Err string
+const EffortHigh untyped string
+const EffortLow untyped string
+const EffortMedium untyped string
 var ErrAuthRequestGone error
 var ErrBusy error
 var ErrDailyBudget error
+var ErrInputClosed error
 var ErrIntegrity error
+var ErrInvalidChoice error
 var ErrNoConversation error
 var ErrNoInterrupted error
 var ErrNoStarts error
@@ -213,6 +234,10 @@ type Input = github.com/hollis-labs/nanite/internal/engine.Input struct
   field Source string
   field Situation *github.com/hollis-labs/libs/agent/steer.Situation
   field Steer *github.com/hollis-labs/nanite/internal/engine.PreparedSteer
+type InputInjected = github.com/hollis-labs/nanite/internal/events.InputInjected struct
+  field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
+  field MessageID string
+  field Text string
 type IntegrityCode = github.com/hollis-labs/nanite/internal/integrity.Code string
 type IntegrityError = github.com/hollis-labs/nanite/internal/engine.IntegrityError struct
   field Conversation string
@@ -261,6 +286,7 @@ type InterruptedTurn = github.com/hollis-labs/nanite/internal/store.InterruptedT
 func IsAuthWaiting(err error) (AuthWaiting, bool)
 const JobReasonProcessExit untyped string
 const JobReasonShutdown untyped string
+type KeyProbe = github.com/hollis-labs/nanite/internal/provider.Has func(ctx context.Context, ref string) (found bool, checked bool, err error)
 type MCPServer = github.com/hollis-labs/libs/agent/agentdir.MCPServer struct
   field Type string
   field Command string
@@ -275,6 +301,12 @@ type Message = github.com/hollis-labs/nanite/internal/store.Message struct
   field Blocks []github.com/hollis-labs/libs/llm/core/llmtypes.ContentBlock
   field CreatedAt time.Time
   field Seq int
+type ModelChoice = github.com/hollis-labs/nanite/internal/engine.ModelChoice struct
+  field ID string
+  field Provider string
+  field Model string
+  field Wire string
+func ModelID(provider string, model string) string
 type NoticePosted = github.com/hollis-labs/nanite/internal/events.NoticePosted struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
   field ID string
@@ -299,6 +331,9 @@ type Options struct
   field HideDir bool
   field GlobalSkillsDir string
   field Model string
+  field KeyProbe KeyProbe
+  field Models []string
+  field Effort string
   field Sampling *Sampling
   field PermissionMode string
   field MCPServers map[string]MCPServer
@@ -406,6 +441,7 @@ type ProviderSpec = github.com/hollis-labs/nanite/internal/provider.Spec struct
   field Scopes []string
   field DisableAnthropicBeta bool
   field DisableCacheControl bool
+  field Models []string
   (ProviderSpec) Validate() error
 type Question = github.com/hollis-labs/nanite/internal/events.Question struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
@@ -433,6 +469,7 @@ type Run = github.com/hollis-labs/nanite/internal/engine.Run struct
   (*Run) Cancel()
   (*Run) Events() <-chan github.com/hollis-labs/nanite/internal/events.Event
   (*Run) ID() string
+  (*Run) Inject(text string) error
   (*Run) Wait() (github.com/hollis-labs/nanite/internal/events.Result, error)
 type RunFailed = github.com/hollis-labs/nanite/internal/events.RunFailed struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta

@@ -29,7 +29,7 @@ func (c *Client) Complete(ctx context.Context, in llmtypes.ChatRequest) (string,
 		return "", err
 	}
 	reasoningCfg := llmcontracts.ReasoningConfigFromContext(ctx)
-	interleavedThinking := c.interleavedThinking(reasoningCfg, model)
+	interleavedThinking := adaptiveEffort(ctx, model) == "" && c.interleavedThinking(reasoningCfg, model)
 	params := c.buildRequestParams(ctx, c.nonStreamingRequest(in), model, interleavedThinking, reasoningCfg)
 
 	opts := c.requestOptions(ctx, interleavedThinking)

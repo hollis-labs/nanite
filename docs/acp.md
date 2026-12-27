@@ -13,6 +13,158 @@ nanite acp -C ./my-agent   # every session runs this agent directory, in the ses
 
 Standard output carries only protocol frames. Logs and warnings go to standard error.
 
+## Running in a Tether seat
+
+A Tether or Cerberus seat runs `nanite acp` as its ACP agent. Everything it needs comes from the
+command line and the environment the seat passes; nothing below needs Nanite's code.
+
+### Command line
+
+```json
+["/home/<user>/.local/bin/nanite", "acp"]
+```
+
+Give the binary's absolute path: a seat may run with a private `HOME`, where `~` names another
+directory. Without `-C`, each session's `cwd` decides what runs (the table below): a workspace runs
+the Nanite home's agent. Add `"-C", "<agent-directory>"` only when every session of the seat must
+run one agent directory (its own `agent.md`, permissions and providers), whatever the cwd.
+`nanite --help` lists `acp`; `nanite acp --help` prints its usage.
+
+### State
+
+The Nanite home is `$NANITE_HOME`, default `$HOME/.nanite`. The first run sets it up (`agent.md`,
+`host.yaml`) and says so on standard error. A session in a workspace keeps its state in
+`$NANITE_HOME/projects/<workspace>/<session id>/` (`nanite.db`, `transcripts/`, `traces/`), where
+`<workspace>` is the cwd's absolute path with each `/` made `-`. A seat whose `HOME` is private
+per workspace gets a fresh home each time; set `NANITE_HOME` to one directory the seat keeps when
+sessions should be loaded and resumed later.
+
+### Credentials
+
+A built-in provider's key (`anthropic`, `openai`) is looked for in this order; the first found
+is used:
+
+1. `NANITE_PROVIDER_KEY_REF_<PROVIDER>`: a key reference, such as
+   `NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///srv/seat/llm.token`. `<PROVIDER>` is the provider
+   name in upper case, other characters than letters and digits made `_` (a providers.yaml
+   provider `my-gateway` is `NANITE_PROVIDER_KEY_REF_MY_GATEWAY`, tried before its `key_ref`).
+2. `NANITE_GATEWAY_KEY_REF`, else `nanite.gateway.key_ref` in the configuration file
+   (`$XDG_CONFIG_HOME/nanite/nanite.yaml`, default `~/.config/nanite/nanite.yaml`, or the file
+   `NANITE_CONFIG` names).
+3. `keychain://nanite/provider/<provider>`: the macOS keychain. Linux hosts have no keychain
+   backend here.
+4. With `NANITE_PROVIDER_KEY_ENV=1` only: `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`.
+
+`NANITE_GATEWAY_URL` sends requests to another base URL (a gateway, or the provider's own, such
+as `https://api.anthropic.com`; for `openai` include `/v1`); it does not change where the key comes
+from.
+
+A private `HOME` or `XDG_CONFIG_HOME` hides the configuration file and the keychain entry, and
+then the first turn fails with `resolve anthropic provider key: … not_found:
+keychain://nanite/provider/anthropic (set NANITE_PROVIDER_KEY_REF_ANTHROPIC=…, or …)`. Use one of
+these environment-only recipes:
+
+| Recipe | Environment | Notes |
+| --- | --- | --- |
+| Key reference (preferred) | `NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///<abs>/llm.token` | No secret in the environment. This version on. |
+| Gateway key reference | `NANITE_GATEWAY_URL=https://api.anthropic.com` and `NANITE_GATEWAY_KEY_REF=file:///<abs>/llm.token` | The same, and works on v0.22.0 too. Use your gateway's URL for a gateway. |
+| Key in the environment | `NANITE_PROVIDER_KEY_ENV=1` and `ANTHROPIC_API_KEY=…` | Puts the secret in the seat's environment; use only where no key file can be provided. |
+
+A `file://` key file must be an absolute path (not `~/`, which a private `HOME` moves), a regular
+file owned by the user the seat runs as, mode `0600` or tighter, not empty, and not reached
+through a symbolic link that leads outside the user's home (on macOS write `/private/var/...`,
+not `/var/...`). The file holds the key only; Nanite never prints it, and errors name the path
+and the rule that failed, never the contents.
+
+`auth: warden` (short-lived tokens for the `llm-gateway` audience, [agent-directory.md](agent-directory.md#identity-and-warden-auth))
+needs a Warden identity enrolled for each seat (`identity.yaml` in the agent directory) and a
+gateway that accepts those tokens. It has not been verified for fleet seats as of 2026-12-27, so
+it is not the recommended setup yet.
+
+### Fleet seats: the LLM gateway
+
+Fleet seats use the fleet's LLM gateway (`https://<gateway>/api/llm-gateway`; the fleet's seat
+configuration has the host). Its model aliases
+are wire-specific: each alias answers on one API (Anthropic Messages, OpenAI Chat Completions or
+OpenAI Responses), and an alias asked on another wire answers `model_not_available`. So the seat's
+agent home names one provider per wire, each listing the aliases it serves, with `use.chat`
+selecting the default. `-C <agent-directory>` is the only flag `nanite acp` accepts: the seat sets everything here
+through the home's files and the environment.
+
+The seat's environment points `NANITE_HOME` at that agent home (with its `host.yaml`, `agent.md`
+and this `providers.yaml`):
+
+```yaml
+# $NANITE_HOME/providers.yaml, as the fleet plants it, plus the models lists
+providers:
+  station:        {wire: openai-responses, base_url: https://<gateway>/api/llm-gateway/v1, key_ref: file://<home>/.config/nanite/gateway.key,
+                   models: [go-gpt]}
+  station-chat:   {wire: openai-chat,      base_url: https://<gateway>/api/llm-gateway/v1, key_ref: file://<home>/.config/nanite/gateway.key,
+                   models: [go-glm, go-deepseek, go-deepseek-pro, openai-mini, gemini-flash]}
+  station-claude: {wire: anthropic,        base_url: https://<gateway>/api/llm-gateway,    key_ref: file://<home>/.config/nanite/gateway.key,
+                   models: [anthropic-sonnet, anthropic-opus, go-haiku]}
+use:
+  chat: {provider: station-claude, model: anthropic-sonnet}   # the fleet default
+```
+
+| Wire | `base_url` | Requests go to |
+| --- | --- | --- |
+| `anthropic` | `…/api/llm-gateway` (no `/v1`) | `…/api/llm-gateway/v1/messages` |
+| `openai-responses` | `…/api/llm-gateway/v1` | `…/v1/responses` |
+| `openai-chat` | `…/api/llm-gateway/v1` | `…/v1/chat/completions` |
+
+An Anthropic-wire `base_url` that ends in `/v1` asks for `/v1/v1/messages`, which the gateway
+answers 404; the turn's error then says so. A model asked on a wire that does not serve it fails
+with `model_not_available` and an error naming the provider and wire to check. Verified on
+v0.22.0 (2026-12-27): `go-gpt` answers only on `openai-responses`; `go-glm`, `go-deepseek`,
+`openai-mini` and `gemini-flash` on `openai-chat` (`openai-mini` fails on Responses); the built-in
+`openai` provider picks the wrong wire for `go-gpt`, so name the wire explicitly as above.
+`anthropic-opus`, `anthropic-sonnet` and `go-haiku` answer on the Anthropic wire.
+
+The ACP `model` option then offers `station-claude/anthropic-sonnet` (current),
+`station-claude/anthropic-opus`, `station/go-gpt`, `station-chat/go-glm` and the rest, and a
+session switches between them, and so between wires, with `set_config_option`: a session that
+needs Opus sets `{"configId": "model", "value": "station-claude/anthropic-opus"}`. Without the
+`models` lists a seat offers only its `use.chat` model (`station-claude/anthropic-sonnet`): the
+homes the fleet plants today have none, so whoever generates them adds the lists for an ACP
+client to see every alias. Every request carries `X-Station-Session` (the session's
+conversation), which the gateway needs for `go-glm`, on every wire and after every switch.
+
+### What the seat passes
+
+- The credential recipe above (one of them), or for a fleet seat the gateway home's `key_ref`s.
+- `NANITE_HOME`: the seat's agent home for a fleet seat; otherwise when sessions should outlive
+  the seat's `HOME`.
+- `NANITE_GATEWAY_URL`, for a single gateway with the built-in provider.
+
+A fleet gateway seat also needs its agent home's `providers.yaml` (above). Check the same
+environment before the first session; `auth status`
+never shows the key:
+
+```sh
+env NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///srv/seat/llm.token nanite auth status
+# anthropic: key found (file:///srv/seat/llm.token); model claude-sonnet-5-5
+nanite auth status --json   # {"loggedIn":true,...}; exit status 0 either way
+```
+
+Without a key it prints `no key found (tried [...])`, exits non-zero and names the options above.
+
+On 2026-12-27 all ten Linux fleet installs of v0.22.0, and the fabric-managed build, reported
+`no key found`: a fleet seat answers no prompt until one of the recipes is set up.
+
+To check a seat setup from scratch, with a fresh `HOME` and `XDG_CONFIG_HOME` and the environment
+alone:
+
+```sh
+seat=$(mktemp -d)
+mkdir -p "$seat/home" "$seat/xdg" "$seat/work" && cd "$seat/work"
+env -i PATH="$PATH" HOME="$seat/home" XDG_CONFIG_HOME="$seat/xdg" \
+  NANITE_PROVIDER_KEY_REF_ANTHROPIC=file:///<abs>/llm.token nanite auth status
+```
+
+Then start `nanite acp` with the same environment and send initialize, session/new (with
+`"cwd"` the work directory) and a session/prompt: the turn answers with `stopReason: end_turn`.
+
 ## Which agent a session runs
 
 The client gives each session a `cwd` (session/new, session/load, session/resume). Nanite places
@@ -67,7 +219,8 @@ Nanite's events become chatstream events there, and this table says what goes on
 | `RunFinished` (`run.finish`) | the prompt's `stopReason`: `end_turn`; `max_tokens` (length or context window); `max_turn_requests` (step limit); `refusal` |
 | cancelled (`run.abort`) | `stopReason: cancelled` |
 | `RunFailed` (`run.error`) | a JSON-RPC error for session/prompt |
-| slots, usage, steering, notices and other activities | not sent (ACP v1 has no update for them) |
+| `InputInjected` (activity `nanite.input`): steering input the turn took | `user_message_chunk` with the input |
+| slots, usage, steering reflexes, notices and other activities | not sent (ACP v1 has no update for them) |
 
 Tool kinds: `read_file` and `list_dir` are `read`; `write_file` and `edit_file` `edit`; `bash`
 `execute`; `search_files`, `find_files` and `search_history` `search`; others `other`.
@@ -75,15 +228,115 @@ Tool kinds: `read_file` and `list_dir` are `read`; `write_file` and `edit_file` 
 The prompt's `text` blocks are the user's message, and each `resource_link` adds a line with its
 name and URI. Other content is ignored: no prompt capability beyond the baseline is advertised.
 
-`session/cancel` cancels the turn. A prompt sent during a turn waits for it.
+`session/cancel` cancels the turn. A prompt sent during a turn waits for it; to add to the
+running turn instead, steer it.
+
+## Config options
+
+session/new, session/load and session/resume answer with two `configOptions`, set with
+`session/set_config_option`. Their ids are fixed:
+
+| id | category | type | values | effect |
+| --- | --- | --- | --- | --- |
+| `model` | `model` | `select` | `<provider>/<model>` ids (below) | the chat model of the session's turns, on its provider: that provider's wire, `base_url` and key |
+| `effort` | `thought_level` | `select` | `default`, `low`, `medium`, `high` | how much the model reasons (below) |
+
+A model id is `<provider>/<model>`: the provider is a [providers.yaml](agent-directory.md)
+provider or a built-in one (`anthropic`, `openai`), and the id splits at its first `/` (provider
+names never contain one), so `station/go-gpt`, `station-claude/anthropic-opus` or
+`anthropic/claude-sonnet-5-5`. The model option offers, in order: the chat selection; the model of
+every providers.yaml `use` and subtask variant, on its provider; each named provider's `models`
+list; an embedder's `Options.Models` (on the chat provider); and the current models of a built-in
+provider (`anthropic`: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) only when its
+key can be found, checked as `nanite auth status` checks it, without reading the key. A gateway
+seat with no Anthropic key offers no `anthropic/claude-*`; providers.yaml providers are always
+listed. Each value's name says its provider and wire
+(`go-glm (station-chat, openai-chat)`). Values and `currentValue` are always provider-qualified,
+and the session keeps the qualified id, so a resumed session uses the same provider.
+`set_config_option` also takes a bare model: the chat provider's if it offers it, else the one
+provider's that does; a bare model two other providers offer, or a model no provider offers, is
+`-32602`. Choosing a model of another provider sends the next turn through that provider.
+
+The `effort` values are `default` and the levels the current model takes: `low`, `medium` and
+`high` on the Anthropic wire for a Claude model (`claude-*`) and on the `openai` and
+`openai-responses` wires; only `default` on `openai-chat` (Chat Completions carries no effort) and
+for a gateway alias on the Anthropic wire (`anthropic-opus`; Nanite does not know whether it takes
+a thinking budget or an effort level). Setting a level the model does not take is `-32602`.
+Switching to a model that does not take the session's effort resets the effort to `default`; the
+switch never fails because of it, and the answer and its one `config_option_update` carry both
+options. Choice changes are applied one at a time, so `set_mode` and `set_config_option` racing
+each other both stick.
+
+Effort reaches the provider as it takes it:
+
+| Model | `low` / `medium` / `high` | `default` |
+| --- | --- | --- |
+| Claude 4.6 and later, all Claude 5 (adaptive thinking) | `thinking: {type: adaptive}` and `output_config.effort` of the same name | nothing sent: the model's default effort |
+| older Claude models (thinking budget) | no thinking / `budget_tokens` 8000 / 20000 (kept below `max_tokens`) | no thinking |
+| OpenAI reasoning models | `low` / `medium` / `high` reasoning effort | the adapter's default |
+
+Effort cannot turn reasoning off on adaptive models: Claude 5 models (Opus 5.5 and Sonnet 5.5 among
+them) always think adaptively, and `low` is their least reasoning. A new session starts at
+`default`.
+
+`currentValue` is what the next turn uses: the session's own choice, or else the agent's (its chat
+model; `default` for effort, which uses `Options.Effort` when an embedder sets one). A change
+applies from the next turn (a running turn keeps what it started with), is kept with the
+conversation (so session/load and resume, in this process or a new one, show and use it), and is
+answered with every option. A `config_option_update` with every option is also sent. An unknown
+option id, a value that is not offered or a value that is not a string is error `-32602`, and
+nothing changes. Setting `default` clears the session's effort. A turn's context manifest records
+its `effort`.
+
+```json
+{"sessionId": "...", "configId": "effort", "value": "high"}
+```
+
+## Steering
+
+Nanite takes input in the middle of a turn, as Tether sends it to claude-agent-acp and codex-acp.
+The initialize result advertises it at its top level (not under `agentCapabilities._meta`):
+
+```json
+{"protocolVersion": 1, "agentCapabilities": {...}, "_meta": {"steering": {"supported": true}}}
+```
+
+The client sends the request `_session/steering`:
+
+```json
+{"sessionId": "...", "prompt": [{"type": "text", "text": "Also check the tests."}],
+ "_meta": {"steering": {"idleBehavior": "promptRequired"}}}
+```
+
+| Session | Answer |
+| --- | --- |
+| a turn is running and takes the input | `{"outcome": "injected"}` |
+| no turn is running, or the turn is ending or cancelled | `{"outcome": "promptRequired"}`: send it as `session/prompt` |
+| unknown session | error `-32002` |
+| no text in `prompt` | error `-32602` |
+
+Injected input (the prompt's text, with a line per `resource_link`, as for session/prompt) is
+stored in the transcript as a user message and sent with the turn's next model request: after the
+tool results of the current step, or, when the model was giving its final answer, as one more
+request in the same turn. Several injections before one request are one message with a text
+block each. The turn reports each with one `user_message_chunk`, and session/load (and resume
+with replay) show it once, in its place. Input the turn accepted but could not give the model,
+because the turn stopped at a step or budget limit, failed or was cancelled, is still stored at
+the end of the turn, so the next prompt sees it. After `session/cancel` the turn answers
+`promptRequired`. A steer racing a cancel gets one of the two answers, never both. A steer is
+for the turn running when it arrives (in wire order with prompts and cancels): if that turn ends
+before it takes the input, the answer is `promptRequired` and no later turn ever receives it.
+
+Embedded hosts use the same mechanism: `agent.Run.Inject` (or the `chatrunner.Injector` that
+`Runner.Start`'s run implements) and the `InputInjected` event.
 
 ## Permissions
 
 The agent's own permission rules and mode decide which calls ask (`permissions.yaml`, the
 project's `.nanite/settings.json`, `host.yaml`'s `permissions.mode`), as do PreToolUse hooks that
-answer `ask` ([hooks](hooks.md)). Nothing here changes them,
-and `nanite acp` never runs in `yolo` unless that configuration says so. A call that asks is put to
-the client with `session/request_permission`:
+answer `ask` ([hooks](hooks.md)). The client may choose another mode for the session (session
+modes, below); nothing else here changes them. A call that asks is put to the client with
+`session/request_permission`:
 
 | Option | Kind | Nanite's answer |
 | --- | --- | --- |
@@ -92,3 +345,29 @@ the client with `session/request_permission`:
 | Reject | `reject_once` | deny |
 
 A cancelled request (the turn was cancelled) denies the call.
+
+## Session modes
+
+session/new, session/load and session/resume answer with `modes`: Nanite's permission modes,
+whose ids are fixed. `currentModeId` is the session's own choice, or else the agent's mode (its
+configuration's, `default` when it sets none).
+
+| id | Tool calls with no rule of their own |
+| --- | --- |
+| `default` | read-only and other non-destructive tools run; file edits (`write_file`, `edit_file`) and destructive tools ask |
+| `accept-edits` | file edits run; destructive tools and other writes ask |
+| `plan` | read-only tools run; every other tool is refused |
+| `yolo` | every tool runs without asking |
+
+`session/set_mode` sets the session's mode. It is kept with the conversation (session/load and
+resume show it), applies from the next tool decision, inside a running turn too, and to the
+session's subtasks, which are decided as their root. A `current_mode_update` is sent. An unknown
+mode is error `-32602`.
+
+In every mode the agent's rules come first: a call a rule denies is refused, in `yolo` too, and a
+rule's `ask` asks (except in `yolo` and `plan`, whose own decision follows the denies). A
+PreToolUse hook's `ask` still asks in any mode. `yolo` is the client's choice for that session
+only; `nanite acp` starts every session in the agent's configured mode.
+
+The mode is not also offered as a `mode` config option. ACP lets an agent offer either; Nanite
+offers session modes, the ids Tether's adapter uses, so that the mode has one source of truth.

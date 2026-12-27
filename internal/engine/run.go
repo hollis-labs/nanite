@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,6 +31,77 @@ type Run struct {
 	finishOnce sync.Once
 	// steps is the turn's step count so far, for a subtask's progress.
 	steps atomic.Int64
+
+	// input is what Inject queued for the turn to take before its next model
+	// request; inputClosed is set once the turn takes no more.
+	inputMu     sync.Mutex
+	input       []string
+	inputClosed bool
+}
+
+// ErrInputClosed is Inject's error once the turn takes no more input.
+var ErrInputClosed = errors.New("engine: the turn takes no more input")
+
+// Inject adds text to the running turn, as steering: the turn stores it as a
+// user message and sends it with its next model request. When the model has
+// just finished answering, the turn goes on with one more request instead of
+// ending, so input Inject accepted is always given to the model unless the
+// turn stops first (a step or budget limit, a failure or a cancel); input
+// left then is still stored, once, at the end of the turn. Inject returns
+// ErrInputClosed once the turn is ending, has ended or was cancelled: send the
+// text as a new turn instead. Each call is one InputInjected event when the
+// turn takes it.
+func (r *Run) Inject(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("engine: empty input")
+	}
+	r.inputMu.Lock()
+	defer r.inputMu.Unlock()
+	if r.inputClosed {
+		return ErrInputClosed
+	}
+	r.input = append(r.input, text)
+	return nil
+}
+
+// takeInput returns the queued input and empties the queue.
+func (r *Run) takeInput() []string {
+	r.inputMu.Lock()
+	defer r.inputMu.Unlock()
+	in := r.input
+	r.input = nil
+	return in
+}
+
+// endInput closes the queue unless input is waiting; it reports whether it
+// closed it. The turn calls it when it would end, so it ends only with
+// nothing queued.
+func (r *Run) endInput() bool {
+	r.inputMu.Lock()
+	defer r.inputMu.Unlock()
+	if len(r.input) > 0 {
+		return false
+	}
+	r.inputClosed = true
+	return true
+}
+
+// closeInput closes the queue and returns what was left in it.
+func (r *Run) closeInput() []string {
+	r.inputMu.Lock()
+	defer r.inputMu.Unlock()
+	r.inputClosed = true
+	in := r.input
+	r.input = nil
+	return in
+}
+
+// sealInput closes the queue and keeps what is in it, for the turn to store:
+// the turn was cancelled.
+func (r *Run) sealInput() {
+	r.inputMu.Lock()
+	defer r.inputMu.Unlock()
+	r.inputClosed = true
 }
 
 // ID returns the turn identifier shared by its events.
@@ -126,6 +199,7 @@ func (r *Run) terminal(result events.Result, err error) events.Event {
 // finish ends the run once; a later call, from the turn goroutine's panic
 // handler, does nothing.
 func (r *Run) finish(result events.Result, err error, event events.Event) {
+	r.closeInput()
 	r.finishOnce.Do(func() {
 		// A run can finish without terminal() (the panic path); mark it closing
 		// here too, so a late emit is dropped instead of sending on a closed

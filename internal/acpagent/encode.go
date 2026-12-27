@@ -10,6 +10,7 @@ import (
 	acp "github.com/hollis-labs/libs/agent/acp"
 	chat "github.com/hollis-labs/libs/agent/chat"
 	chatstream "github.com/hollis-labs/libs/ui/ui-go/chatstream"
+	"github.com/hollis-labs/nanite/chatrunner"
 )
 
 // encoder turns one chat run's chatstream events into ACP:
@@ -23,6 +24,7 @@ import (
 //	run.finish                             the stop reason (stopReasonOf)
 //	run.abort                              cancelled (Server answers it)
 //	run.error                              a JSON-RPC error for session/prompt
+//	activity nanite.input (steering)       user_message_chunk with the input
 //
 // Activities, usage, steps and messages have no ACP update in v1 and are not
 // sent (activities and usage belong to the T1 extensions).
@@ -127,8 +129,21 @@ func (e *encoder) event(ctx context.Context, ev chatstream.Event) error {
 		default:
 			// Sources, files, refusals and data have no v1 update.
 		}
+	case chatstream.VerbActivity:
+		if ev.Kind != chatrunner.ActivityInput {
+			return nil // other activities have no v1 update
+		}
+		// Steering input the turn took: shown as the user's, once.
+		var in struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(ev.Value, &in) // a malformed activity has no text and is not sent
+		if in.Text == "" {
+			return nil
+		}
+		return e.s.Update(ctx, acp.UserText(in.Text))
 	default:
-		// Steps, messages, usage and activities have no v1 update.
+		// Steps, messages and usage have no v1 update.
 	}
 	return nil
 }

@@ -260,6 +260,29 @@ func (c *Conversation) SetMode(ctx context.Context, name string) error {
 	return c.agent.engine.SetMode(ctx, c.id, name)
 }
 
+// Choices are the conversation's runtime choices (its model and reasoning
+// effort), the effective values and what may be chosen.
+func (c *Conversation) Choices(ctx context.Context) (ChoiceState, error) {
+	return c.agent.engine.Choices(ctx, c.id)
+}
+
+// SetChoices replaces the conversation's runtime choices; "" leaves the
+// agent's own. They are kept with the conversation and apply from its next
+// turn. A value that is not offered (ChoiceState.Models, Efforts) is
+// ErrInvalidChoice and changes nothing.
+func (c *Conversation) SetChoices(ctx context.Context, choices Choices) error {
+	return c.agent.engine.SetChoices(ctx, c.id, choices)
+}
+
+// UpdateChoices changes the conversation's runtime choices with update,
+// given the current ones, and returns the state after. Updates run one at a
+// time, so hosts changing different choices never undo each other. A model
+// switch that leaves the effort unsupported resets the effort to the
+// default; any other value that is not offered is ErrInvalidChoice.
+func (c *Conversation) UpdateChoices(ctx context.Context, update func(*Choices)) (ChoiceState, error) {
+	return c.agent.engine.UpdateChoices(ctx, c.id, update)
+}
+
 // Mode is the conversation's deliberate mode, "" when none is set.
 func (c *Conversation) Mode(ctx context.Context) (string, error) {
 	return c.agent.engine.Mode(ctx, c.id)

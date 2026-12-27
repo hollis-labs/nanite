@@ -17,9 +17,11 @@ import (
 	"time"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
+	"github.com/hollis-labs/libs/llm/core/llmcontracts"
 	"github.com/hollis-labs/libs/llm/core/llmtypes"
 	"github.com/hollis-labs/nanite/chatrunner"
 	"github.com/hollis-labs/nanite/internal/provider/fake"
+	"github.com/hollis-labs/nanite/internal/tools"
 )
 
 // echoModel answers every request "ok: <the last user text>".
@@ -50,12 +52,20 @@ func (echoModel) Capabilities() llmtypes.ProviderCapabilities {
 type testHost struct {
 	dir   string
 	opens atomic.Int32
+	model llmcontracts.Provider // echoModel when nil
+	tools []tools.Tool          // host tools the agent is offered
+	// builtins are Nanite's tool groups it is offered (none when nil: the
+	// test profile is embedded).
+	builtins []tools.BuiltinGroup
+	// realProviders runs the agent's own providers (providers.yaml) instead
+	// of model.
+	realProviders bool
 }
 
 func newTestHost(t testing.TB, root string) *testHost {
 	t.Helper()
 	definition := "---\nschema_version: \"2\"\ndefinition_id: def:acp-test\nrevision: \"1\"\nname: acp-test\ndescription: ACP test.\nbehavior:\n  purpose: Test.\nrequirements: {}\nharness_profile:\n  permissions:\n    profile: default\ncontinuity:\n  mode: durable\n---\nTest instructions.\n"
-	profile := "kind: embedded\nlifetime: application\napplication_id: acp-test\nruntime:\n  provider: anthropic\n  model: test-model\n"
+	profile := "kind: embedded\nlifetime: application\napplication_id: acp-test\nruntime:\n  provider: anthropic\n  model: claude-test-model\n"
 	for name, text := range map[string]string{"agent.md": definition, "host.yaml": profile} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
@@ -74,8 +84,24 @@ func (h *testHost) Open(ctx context.Context, id, cwd string, _ []acp.MCPServer, 
 	}
 	h.opens.Add(1)
 	var o chatrunner.Options
-	o.Agent.Dir, o.Agent.WorkDir, o.Agent.Provider, o.Agent.GlobalSkillsDir = h.dir, cwd, echoModel{}, "-"
-	return chatrunner.Open(ctx, o)
+	var model llmcontracts.Provider = echoModel{}
+	if h.model != nil {
+		model = h.model
+	}
+	o.Agent.Dir, o.Agent.WorkDir, o.Agent.Provider, o.Agent.GlobalSkillsDir = h.dir, cwd, model, "-"
+	o.Agent.Builtins = h.builtins
+	if h.realProviders {
+		o.Agent.Provider = nil
+	}
+	r, err := chatrunner.Open(ctx, o)
+	if err != nil || len(h.tools) == 0 {
+		return r, err
+	}
+	if err := r.Agent().Tools().SetGroup("test", h.tools...); err != nil {
+		_ = r.Close()
+		return nil, err
+	}
+	return r, nil
 }
 
 func counter() func() string {
@@ -87,6 +113,20 @@ func counter() func() string {
 // waits for a to release its state.
 func serve(t *testing.T, a *Agent, c *client) (conn *acp.ClientConn, stop func()) {
 	t.Helper()
+	conn, stop, _ = serveOpts(t, a, c, acp.ConnOptions{})
+	return conn, stop
+}
+
+// serveWith is serve with the client's ConnOptions, returning the
+// initialize answer.
+func serveWith(t *testing.T, a *Agent, c *client, opts acp.ConnOptions) (*acp.ClientConn, acp.InitializeResponse) {
+	t.Helper()
+	conn, _, init := serveOpts(t, a, c, opts)
+	return conn, init
+}
+
+func serveOpts(t *testing.T, a *Agent, c *client, opts acp.ConnOptions) (conn *acp.ClientConn, stop func(), init acp.InitializeResponse) {
+	t.Helper()
 	toAgent, fromClient := io.Pipe()
 	toClient, fromAgent := io.Pipe()
 	done := make(chan struct{})
@@ -95,17 +135,18 @@ func serve(t *testing.T, a *Agent, c *client) (conn *acp.ClientConn, stop func()
 		_ = acp.NewServer(a, Options("test")).Serve(context.Background(), acp.NewStdioTransport(toAgent, fromAgent))
 		_ = a.Close()
 	}()
-	conn = acp.NewClientConn(acp.NewStdioTransport(toClient, fromClient), c, acp.ConnOptions{})
+	conn = acp.NewClientConn(acp.NewStdioTransport(toClient, fromClient), c, opts)
 	stop = func() {
 		_ = conn.Close()
 		_ = fromClient.Close()
 		<-done
 	}
 	t.Cleanup(stop)
-	if _, err := conn.Initialize(t.Context(), acp.InitializeRequest{}); err != nil {
+	init, err := conn.Initialize(t.Context(), acp.InitializeRequest{})
+	if err != nil {
 		t.Fatal(err)
 	}
-	return conn, stop
+	return conn, stop, init
 }
 
 func say(t *testing.T, conn *acp.ClientConn, id, text string) {

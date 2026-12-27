@@ -53,9 +53,19 @@ var ErrBusy = errors.New("nanite: conversation is busy")
 var ErrNoInterrupted = errors.New("conversation has no interrupted turn")
 
 type Config struct {
-	PostToolHintCap           int
-	PostToolHintCooldown      time.Duration
-	Sampling                  *sampling.Settings
+	PostToolHintCap      int
+	PostToolHintCooldown time.Duration
+	Sampling             *sampling.Settings
+	// Models are offered as a conversation's model choice besides the ones
+	// the agent names (SetChoices).
+	Models []string
+	// KeyHas tells whether a key reference resolves without reading it, so
+	// a built-in provider's models are offered only where its key is found
+	// (Choices). Nil checks file and env references only.
+	KeyHas provider.Has
+	// Effort is the reasoning effort of conversations with no choice of
+	// their own: low, medium or high ("" sends none: the model's default).
+	Effort                    string
 	DecisionID                string
 	DailyTokenBudget          int
 	MaxOutputTokens, MaxSteps int
@@ -173,6 +183,10 @@ type Config struct {
 }
 
 type Engine struct {
+	// modes are root conversations' chosen permission modes (SetChoices).
+	modes liveModes
+	// choicesMu runs UpdateChoices one at a time.
+	choicesMu   sync.Mutex
 	stopCtx     context.Context
 	stopCancel  context.CancelFunc
 	daily       dailyBudget

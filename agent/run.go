@@ -46,6 +46,42 @@ type SlotsAssembled = events.SlotsAssembled
 // TextDelta carries the next fragment of visible assistant text.
 type TextDelta = events.TextDelta
 
+// InputInjected reports input added to the running turn with Run.Inject,
+// once the turn has stored it as a user message for its next model request.
+type InputInjected = events.InputInjected
+
+// ErrInputClosed is Run.Inject's error once the turn takes no more input: it
+// is ending, has ended or was cancelled. Send the input as a new turn.
+var ErrInputClosed = engine.ErrInputClosed
+
+// Choices are a conversation's runtime choices: its model and reasoning
+// effort. "" leaves the agent's own.
+type Choices = engine.Choices
+
+// ModelChoice is one model a conversation may choose: its
+// "<provider>/<model>" ID, provider, model and the provider's wire.
+type ModelChoice = engine.ModelChoice
+
+// ModelID is the "<provider>/<model>" id of a model on a provider.
+func ModelID(provider, model string) string { return engine.ModelID(provider, model) }
+
+// ChoiceState is a conversation's effective model and effort, the values
+// that may be chosen and its own choices.
+type ChoiceState = engine.ChoiceState
+
+// ErrInvalidChoice wraps a model or effort SetChoices does not offer.
+var ErrInvalidChoice = engine.ErrInvalidChoice
+
+// Reasoning efforts. Anthropic's adaptive-thinking models (Claude 4.6 and
+// later) take them as output_config.effort; older Claude models get no, an
+// 8k or a 20k thinking budget, and OpenAI reasoning models low, medium or
+// high effort.
+const (
+	EffortLow    = engine.EffortLow
+	EffortMedium = engine.EffortMedium
+	EffortHigh   = engine.EffortHigh
+)
+
 // Thinking carries a completed reasoning fragment when the provider exposes one.
 type Thinking = events.Thinking
 

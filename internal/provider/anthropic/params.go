@@ -477,6 +477,7 @@ func (c *Client) buildRequestParams(ctx context.Context, in llmtypes.ChatRequest
 	if t := sampling.From(ctx).Temperature; t != nil && *t <= 1 && !thinking && supportsTemperature(model) {
 		params.Temperature = sdk.Float(*t)
 	}
+	applyEffort(&params, adaptiveEffort(ctx, model))
 	if toolchoice.IsNone(ctx) {
 		none := sdk.NewToolChoiceNoneParam()
 		params.ToolChoice = sdk.ToolChoiceUnionParam{OfNone: &none}

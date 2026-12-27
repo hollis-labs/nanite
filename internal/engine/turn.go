@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/definition"
 	"github.com/hollis-labs/nanite/internal/events"
 	"github.com/hollis-labs/nanite/internal/permission"
+	nprovider "github.com/hollis-labs/nanite/internal/provider"
 	"github.com/hollis-labs/nanite/internal/provider/failure"
 	"github.com/hollis-labs/nanite/internal/provider/keepalive"
 	"github.com/hollis-labs/nanite/internal/provider/sampling"
@@ -41,6 +43,11 @@ import (
 )
 
 type execution struct {
+	// effort is the reasoning effort of the turn's model requests.
+	effort string
+	// modes is policy under the root conversation's current permission
+	// mode; mode is the mode the turn started in.
+	modes           *modePDP
 	instructionDirs map[string]bool
 	hintMu          sync.Mutex
 	lastHint        time.Time
@@ -159,6 +166,8 @@ var errEmptySummary = errors.New("compaction summary is empty")
 
 func (e *Engine) execute(ctx context.Context, r *Run, info store.Conversation, input Input, state slots.Snapshot, prev map[string]string, hostTools []tools.Tool, hostSkills []skills.Skill, interrupted *store.InterruptedTurn) {
 	ctx, endSpan := events.TurnSpan(ctx)
+	// A cancelled turn takes no more input; what it had is stored at its end.
+	defer context.AfterFunc(ctx, r.sealInput)()
 	var result events.Result
 	// Every turn writes one trace record, however it ends: it is written here,
 	// after the guard, so a panic anywhere in the turn is recorded as failed
@@ -250,6 +259,27 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	if err != nil {
 		return events.Result{}, err
 	}
+	// A root conversation's own model choice (SetChoices) replaces the
+	// chat model, as the host's override does.
+	var chosen Choices
+	if info.ParentID == "" {
+		if chosen, err = e.chosen(ctx, info.ID); err != nil {
+			return events.Result{}, err
+		}
+		if chosen.Model != "" {
+			sel, models := e.models(ctx, def)
+			c, err := resolveModel(sel, models, chosen.Model)
+			if err != nil {
+				// No longer offered: the id still names its provider.
+				p, m, ok := strings.Cut(chosen.Model, "/")
+				if !ok {
+					return events.Result{}, fmt.Errorf("the conversation's model %q: %w", chosen.Model, err)
+				}
+				c = ModelChoice{Provider: p, Model: m}
+			}
+			applyModel(&def, c)
+		}
+	}
 	if e.cfg.MaxOutputTokens > 0 {
 		def.Runtime.MaxOutputTokens = e.cfg.MaxOutputTokens
 	}
@@ -318,6 +348,16 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 			def.Runtime.MaxSteps = steps
 		}
 	}
+	// The root conversation's choices: its permission mode decides the
+	// turn's tool calls, a subtask's too (it is evaluated as the root), and
+	// a subtask reasons with the root's effort.
+	rootChosen := chosen
+	if depth > 0 {
+		if rootChosen, err = e.chosen(ctx, root.ID); err != nil {
+			return events.Result{}, err
+		}
+	}
+	modes := newModePDP(e, root.ID, pdp.Mode(), rootChosen.PermissionMode, def.Rules, pdp)
 	use := authored.UseChat
 	if info.ParentID != "" {
 		use = authored.UseSubtask
@@ -408,15 +448,15 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		skillListing = "" // Without the skill tools a listing would name things the agent cannot load.
 	}
 	base := e.turnBase(def, variant.Name)
-	assembled, err := e.assemble(ctx, input, slots.TurnInfo{ConversationID: info.ID, TurnID: r.id, UserText: input.Text, Role: info.Role, Provider: sel.Provider, Model: sel.Model}, def, base, state, prev, skillListing, variant.Prompt, pdp.Mode(), warnings, pending)
+	assembled, err := e.assemble(ctx, input, slots.TurnInfo{ConversationID: info.ID, TurnID: r.id, UserText: input.Text, Role: info.Role, Provider: sel.Provider, Model: sel.Model}, def, base, state, prev, skillListing, variant.Prompt, modes.Mode(), warnings, pending)
 	if err != nil {
 		return events.Result{}, err
 	}
 	e.warnCuts(ctx, info.ID, assembled.Report)
-	x := &execution{toolPolicy: policyFrom(ctx), engine: e, run: r, info: info, definition: def, provider: model, assembled: assembled, policy: pdp, loop: loopdetect.New(),
+	x := &execution{toolPolicy: policyFrom(ctx), engine: e, run: r, info: info, definition: def, provider: model, assembled: assembled, policy: modes, modes: modes, loop: loopdetect.New(),
 		summaryProvider: summaryProvider, summaryModel: summaryModel,
 		variants: variants, variant: variant, chain: chain, depth: depth, root: root, lineage: lineage, source: input.Source, toolPkgs: toolPkgs,
-		mode: pdp.Mode(), hooks: &tr.hooks}
+		mode: modes.Mode(), hooks: &tr.hooks}
 	if depth > 0 {
 		// The title's goal was scrubbed when the child was created.
 		x.origin = &permission.SubtaskOrigin{ChildID: info.ID, Variant: variant.Name, Goal: strings.TrimPrefix(info.Title, subtaskTitlePrefix),
@@ -426,6 +466,14 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 		x.deadline = time.Now().Add(variant.Budgets.Wall)
 	}
 	x.shared = sharedBudget(ctx, depth, e.cfg.TurnTokenBudget)
+	// Effort is the root conversation's: its subtasks reason as it does.
+	x.effort = e.defaultEffort()
+	if rootChosen.Effort != "" {
+		x.effort = rootChosen.Effort
+	}
+	if x.effort != "" && !slices.Contains(effortsFor(ModelChoice{Provider: sel.Provider, Model: sel.Model, Wire: e.wireOf(def, sel.Provider)}), x.effort) {
+		x.effort = "" // this model takes no effort Nanite can send
+	}
 	tr.x = x
 	x.initManifest(base.info, tr.rec.Provider, tr.rec.Model, catalog, steerOut)
 	tr.rec.Slots, tr.rec.Trimmed = traceSlots(assembled, e.scrub.Text)
@@ -545,6 +593,11 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 			err = errors.Join(err, e.cfg.Store.MarkNoticesDelivered(context.WithoutCancel(ctx), info.ID, r.id, deliveredNoticeIDs(assembled.Report, pending)))
 		}
 	}
+	// Input injected after the turn's last model request (it stopped at a
+	// limit, failed or was cancelled) is still part of the conversation.
+	if left := r.closeInput(); len(left) > 0 {
+		err = errors.Join(err, x.storeInput(context.WithoutCancel(ctx), left))
+	}
 	record.Status = "completed"
 	record.StopReason = x.result.StopReason
 	record.Usage, _ = json.Marshal(x.result.Usage)
@@ -613,6 +666,28 @@ func (x *execution) halt(ctx context.Context, text string) error {
 	return nil
 }
 
+// storeInput stores input injected into the turn (Run.Inject) as one user
+// message, a text block per injection, and reports each as InputInjected.
+func (x *execution) storeInput(ctx context.Context, in []string) error {
+	if len(in) == 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	message := store.Message{ID: store.NewID(now), TurnID: x.run.id, Role: "user", CreatedAt: now}
+	for _, text := range in {
+		message.Blocks = append(message.Blocks, llmtypes.ContentBlock{Type: "text", Text: x.engine.scrub.Text(text)})
+	}
+	if err := x.append(message); err != nil {
+		return err
+	}
+	for _, b := range message.Blocks {
+		x.run.emit(ctx, func(meta events.EventMeta) events.Event {
+			return events.InputInjected{EventMeta: meta, MessageID: message.ID, Text: b.Text}
+		})
+	}
+	return nil
+}
+
 func (x *execution) message(role string, blocks []llmtypes.ContentBlock) error {
 	now := time.Now().UTC()
 	return x.append(store.Message{ID: store.NewID(now), TurnID: x.run.id, Role: role, Blocks: blocks, CreatedAt: now})
@@ -663,6 +738,9 @@ func (x *execution) generate(ctx context.Context) error {
 			runErr = ctx.Err()
 			return attempt{}, runloop.Terminate
 		}
+		if runErr = x.storeInput(ctx, x.run.takeInput()); runErr != nil {
+			return attempt{}, runloop.Terminate
+		}
 		req := llmtypes.ChatRequest{Model: x.definition.Runtime.Model, MaxTokens: x.definition.Runtime.MaxOutputTokens,
 			SlotBlocks: blocks, Messages: x.modelMessages(), Tools: x.specs, CacheHints: x.cacheHints()}
 		lastRequest = req
@@ -677,6 +755,12 @@ func (x *execution) generate(ctx context.Context) error {
 			return attempt{}, runloop.Terminate
 		}
 		x.recordRequest(ctx, "chat", req)
+		if x.effort != "" {
+			callCtx = sampling.WithEffort(callCtx, x.effort)
+			if cfg, ok := reasoning(x.effort, req.MaxTokens); ok {
+				callCtx = llmcontracts.WithReasoningConfig(callCtx, cfg)
+			}
+		}
 		stream, err := x.provider.StreamChat(callCtx, req)
 		if err != nil {
 			cancel()
@@ -726,6 +810,11 @@ func (x *execution) generate(ctx context.Context) error {
 				return runloop.Terminate
 			}
 			if more {
+				return runloop.Continue
+			}
+			if x.depth == 0 && !x.run.endInput() {
+				// Input arrived while the model answered: it gets another
+				// request rather than waiting for the next turn.
 				return runloop.Continue
 			}
 			return runloop.Finish
@@ -803,8 +892,43 @@ func (x *execution) retry(ctx context.Context, err error, retries *int, runErr *
 		}
 	}
 
-	*runErr = err
+	*runErr = x.providerHint(err)
 	return runloop.Terminate
+}
+
+// providerHint adds what to check to a model request a gateway refused
+// because of how the provider is configured: an alias it does not serve on
+// the provider's wire (model_not_available), or an Anthropic-wire base_url
+// that ends in /v1 (the wire adds /v1/messages itself, so the gateway sees
+// /v1/v1/messages and answers 404).
+func (x *execution) providerHint(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	sel := x.definition.Use[authored.UseChat]
+	if x.info.ParentID != "" {
+		if s, ok := x.definition.Use[authored.UseSubtask]; ok {
+			sel = s
+		}
+	}
+	name := cmp.Or(sel.Provider, x.definition.Runtime.Provider)
+	spec, named := x.engine.cfg.Providers[name]
+	if !named {
+		spec, named = x.definition.Providers[name]
+	}
+	wire := name
+	if named {
+		wire = spec.Wire
+	}
+	model := x.definition.Runtime.Model
+	switch {
+	case strings.Contains(msg, "model_not_available"):
+		return fmt.Errorf("%w (the provider %s, wire %s, does not serve model %q: a gateway's aliases are wire-specific, so check that %s is offered on the %s wire, or choose the provider that serves it)", err, name, wire, model, model, wire)
+	case named && wire == nprovider.WireAnthropic && strings.HasSuffix(strings.TrimRight(spec.BaseURL, "/"), "/v1") && strings.Contains(msg, "404"):
+		return fmt.Errorf("%w (the provider %s speaks the anthropic wire, whose base_url has no /v1: the wire adds /v1/messages; its base_url %s ends in /v1)", err, name, spec.BaseURL)
+	}
+	return err
 }
 
 func (x *execution) compact(ctx context.Context, force bool) (retErr error) {

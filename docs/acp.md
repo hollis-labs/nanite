@@ -283,8 +283,9 @@ Effort reaches the provider as it takes it:
 | OpenAI reasoning models | `low` / `medium` / `high` reasoning effort (Responses) | nothing sent: the model's default |
 
 At `default` no request carries a reasoning, effort or thinking setting on any wire. The one field
-Nanite still sends there is Chat Completions' `reasoning_effort: none` for the GPT-5.1-and-later
-models that reason by default, on a turn with tools: without it the API refuses the tools.
+Nanite still sends there is Chat Completions' `reasoning_effort: none` for GPT-5.5 and later
+(which default to medium reasoning), on a turn with tools: without it the API refuses the tools.
+GPT-5.1 to 5.4 already default to none and get nothing.
 
 Effort cannot turn reasoning off on adaptive models: Claude 5 models (Opus 5.5 and Sonnet 5.5 among
 them) always think adaptively, and `low` is their least reasoning. A new session starts at

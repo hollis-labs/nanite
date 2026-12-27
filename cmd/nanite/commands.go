@@ -26,6 +26,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/provider"
 	"github.com/hollis-labs/nanite/internal/repl"
 	"github.com/hollis-labs/nanite/internal/subagent"
+	"github.com/hollis-labs/nanite/workspace"
 	"github.com/hollis-labs/substrate/module"
 	"github.com/hollis-labs/substrate/modules/cli"
 	"github.com/hollis-labs/substrate/modules/database"
@@ -359,13 +360,17 @@ func newRootFor(app *module.App, dir string, ws *wsMode) *cobra.Command {
 				return err
 			}
 			// Host skill directories (the global one, a workspace's) never fail
-			// a session: a skill that does not load is skipped. Report them.
+			// a session: a skill that does not load is skipped. Report them,
+			// finding the workspace's directories as a session does
+			// (workspace.FindProject: each layer of the cwd and its ancestors).
 			var skillDirs []string
-			if home, err := os.UserHomeDir(); err == nil {
-				skillDirs = append(skillDirs, filepath.Join(home, ".nanite", "skills"))
+			userHome, _ := os.UserHomeDir()
+			if userHome != "" {
+				skillDirs = append(skillDirs, filepath.Join(userHome, ".nanite", "skills"))
 			}
 			if cwd, err := os.Getwd(); err == nil {
-				skillDirs = append(skillDirs, filepath.Join(cwd, ".claude", "skills"), filepath.Join(cwd, ".nanite", "skills"))
+				home, _ := workspace.Home()
+				skillDirs = append(skillDirs, workspace.FindProject(home, cwd, userHome).SkillDirs...)
 			}
 			for _, d := range skillDirs {
 				skipped, err := definition.CheckSkills(d)

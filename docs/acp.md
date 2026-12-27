@@ -97,6 +97,10 @@ Effort reaches the provider as it takes it:
 | older Claude models (thinking budget) | no thinking / `budget_tokens` 8000 / 20000 (kept below `max_tokens`) | no thinking |
 | OpenAI reasoning models | `low` / `medium` / `high` reasoning effort | the adapter's default |
 
+Effort cannot turn reasoning off on adaptive models: Claude 5 models (Opus 5.5 and Sonnet 5.5 among
+them) always think adaptively, and `low` is their least reasoning. A new session starts at
+`default`.
+
 `currentValue` is what the next turn uses: the session's own choice, or else the agent's (its chat
 model; `default` for effort, which uses `Options.Effort` when an embedder sets one). A change
 applies from the next turn (a running turn keeps what it started with), is kept with the

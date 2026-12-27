@@ -280,7 +280,7 @@ Effort reaches the provider as it takes it:
 | --- | --- | --- |
 | Claude 4.6 and later, all Claude 5 (adaptive thinking) | `thinking: {type: adaptive}` and `output_config.effort` of the same name | nothing sent: the model's default effort |
 | older Claude models (thinking budget) | no thinking / `budget_tokens` 8000 / 20000 (kept below `max_tokens`) | no thinking |
-| OpenAI reasoning models | `low` / `medium` / `high` reasoning effort (Responses) | nothing sent: the model's default |
+| OpenAI reasoning models | `low` / `medium` / `high` reasoning effort (Responses) | nothing sent: the model's default; except a Chat Completions turn with tools on GPT-5.5 or later, which sends `reasoning_effort: none` (their medium default is refused with tools); GPT-5.1 to 5.4 default to none and get nothing |
 
 At `default` no request carries a reasoning, effort or thinking setting on any wire. The one field
 Nanite still sends there is Chat Completions' `reasoning_effort: none` for GPT-5.5 and later

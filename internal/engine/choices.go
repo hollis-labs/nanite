@@ -226,7 +226,26 @@ func (e *Engine) chatDefinition() (definition.Definition, error) {
 	if err == nil {
 		err = e.cfg.Overrides.Apply(&def)
 	}
+	if err == nil {
+		// This load is what session/new (the ACP model options) runs before
+		// any turn: a skill it skips is said here, once per file, not only
+		// when a turn runs.
+		e.warnSkippedSkills(def.SkippedSkills)
+	}
 	return def, err
+}
+
+// warnSkippedSkills logs each skipped skill once per process (file and
+// reason) to the engine's logger, which is standard error for the CLI and
+// nanite acp.
+func (e *Engine) warnSkippedSkills(skipped []definition.SkippedSkill) {
+	for _, sk := range skipped {
+		key := sk.File + "\x00" + sk.Reason
+		if _, seen := e.skillWarnings.LoadOrStore(key, true); seen {
+			continue
+		}
+		e.cfg.Logger.Warn("nanite: skill skipped", "file", e.scrub.Text(sk.File), "reason", e.scrub.Text(sk.Reason))
+	}
 }
 
 // ModelChoice is one model a conversation may choose: ID is

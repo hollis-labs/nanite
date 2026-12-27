@@ -72,6 +72,7 @@ type session struct {
 // turn is a running prompt, for steering: input that arrives before its run
 // has started is held and given to the run when it starts.
 type turn struct {
+	id   acp.Turn // the ACP turn this prompt is
 	mu   sync.Mutex
 	run  chatrunner.Injector
 	held []string
@@ -351,6 +352,7 @@ func (a *Agent) Prompt(ctx context.Context, as *acp.Session, req acp.PromptReque
 	}
 	defer release()
 	t := &turn{}
+	t.id, _ = acp.TurnOf(ctx)
 	a.mu.Lock()
 	a.runs++
 	runID := fmt.Sprintf("acp-%s-%d", s.id, a.runs)
@@ -383,23 +385,29 @@ func (a *Agent) Prompt(ctx context.Context, as *acp.Session, req acp.PromptReque
 	return newEncoder(as, run).turn(ctx)
 }
 
-// Steer implements acp.Steerer: the input joins the session's running turn,
-// which sends it with its next model request (chatrunner.Injector). Server
-// calls it only while a prompt runs; a turn that is ending answers
-// promptRequired, so the client sends the input as a prompt.
-func (a *Agent) Steer(_ context.Context, as *acp.Session, req acp.SteeringRequest) (acp.SteeringResponse, error) {
+// Steer implements acp.Steerer: the input joins the session's running turn
+// if it is the turn the steer arrived for, which sends it with its next
+// model request (chatrunner.Injector). A steer for a turn that has ended,
+// or one that is ending, answers promptRequired, so the client sends the
+// input as a prompt; it never reaches a later turn.
+func (a *Agent) Steer(_ context.Context, as *acp.Session, target acp.Turn, req acp.SteeringRequest) (acp.SteeringResponse, error) {
 	text := promptText(req.Prompt)
 	if strings.TrimSpace(text) == "" {
 		return acp.SteeringResponse{}, acp.ErrInvalidParams("the steering prompt has no text")
 	}
-	s, err := a.session(as.ID())
+	return a.steerTurn(as.ID(), target, text)
+}
+
+// steerTurn gives text to session id's running turn if it is target.
+func (a *Agent) steerTurn(id string, target acp.Turn, text string) (acp.SteeringResponse, error) {
+	s, err := a.session(id)
 	if err != nil {
 		return acp.SteeringResponse{}, err
 	}
 	a.mu.Lock()
 	t := s.turn
 	a.mu.Unlock()
-	if t == nil || !t.inject(text) {
+	if t == nil || target.IsZero() || t.id != target || !t.inject(text) {
 		return acp.SteeringResponse{Outcome: acp.SteeringPromptRequired}, nil
 	}
 	return acp.SteeringResponse{Outcome: acp.SteeringInjected}, nil

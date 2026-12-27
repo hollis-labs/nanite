@@ -141,7 +141,9 @@ block each. The turn reports each with one `user_message_chunk`, and session/loa
 with replay) show it once, in its place. Input the turn accepted but could not give the model,
 because the turn stopped at a step or budget limit, failed or was cancelled, is still stored at
 the end of the turn, so the next prompt sees it. After `session/cancel` the turn answers
-`promptRequired`. A steer racing a cancel gets one of the two answers, never both.
+`promptRequired`. A steer racing a cancel gets one of the two answers, never both. A steer is
+for the turn running when it arrives (in wire order with prompts and cancels): if that turn ends
+before it takes the input, the answer is `promptRequired` and no later turn ever receives it.
 
 Embedded hosts use the same mechanism: `agent.Run.Inject` (or the `chatrunner.Injector` that
 `Runner.Start`'s run implements) and the `InputInjected` event.

@@ -28,14 +28,14 @@ func TestResponsesRoutingAndEffort(t *testing.T) {
 		responses bool
 		effort    string
 	}{
-		{"gpt-6-astra", 0, true, "low"},
+		{"gpt-6-astra", 0, true, ""}, // no effort chosen: no reasoning setting
 		{"gpt-6-astra", 8000, true, "medium"},
 		{"gpt-6-astra", 20000, true, "high"},
 		{"gpt-5.6", 0, false, "none"},
 		{"gpt-5.6", 8000, true, "medium"},
 		{"gpt-5.6-luna", 20000, true, "high"},
-		{"gpt-5", 0, true, "low"},
-		{"o3", 0, true, "low"},
+		{"gpt-5", 0, true, ""},
+		{"o3", 0, true, ""},
 		{"gpt-4o", 20000, false, ""},
 		{"gpt-7", 8000, false, ""},
 	} {
@@ -47,7 +47,11 @@ func TestResponsesRoutingAndEffort(t *testing.T) {
 					if r.URL.Path != "/responses" {
 						t.Errorf("path = %s", r.URL.Path)
 					}
-					if got := body["reasoning"].(map[string]any)["effort"]; got != tc.effort {
+					if tc.effort == "" {
+						if r, found := body["reasoning"]; found {
+							t.Errorf("reasoning sent with no effort chosen: %v", r)
+						}
+					} else if got := body["reasoning"].(map[string]any)["effort"]; got != tc.effort {
 						t.Errorf("effort = %v", got)
 					}
 					if body["store"] != false {

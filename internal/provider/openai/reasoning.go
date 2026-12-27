@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"github.com/hollis-labs/nanite/internal/provider/sampling"
 	"strings"
 
 	llmcontracts "github.com/hollis-labs/libs/llm/core/llmcontracts"
@@ -50,17 +51,28 @@ func useResponses(ctx context.Context, req llmtypes.ChatRequest) bool {
 		((cfg.Enabled && cfg.BudgetTokens > 0) || (len(req.Tools) > 0 && !modelSupportsReasoningNone(req.Model)))
 }
 
-// Nanite's 8k/20k hints are Anthropic token budgets, not OpenAI token limits.
-// Map those two enabled tiers to medium/high; use low when the model cannot
-// disable reasoning. This retains a useful distinction across all three tiers.
+// responseReasoning is the Responses API reasoning setting for a turn: the
+// effort the conversation chose (sampling.WithEffort: low, medium, high),
+// else the tier of a reasoning budget (Nanite's 8k/20k hints are Anthropic
+// token budgets: medium and high). With neither, nothing is sent and the
+// model reasons as it does by default: an effort of default sends no
+// reasoning setting on any wire.
 func responseReasoning(ctx context.Context) shared.ReasoningParam {
-	effort := shared.ReasoningEffortLow
+	switch sampling.EffortFrom(ctx) {
+	case "low":
+		return shared.ReasoningParam{Effort: shared.ReasoningEffortLow, Summary: shared.ReasoningSummaryAuto}
+	case "medium":
+		return shared.ReasoningParam{Effort: shared.ReasoningEffortMedium, Summary: shared.ReasoningSummaryAuto}
+	case "high":
+		return shared.ReasoningParam{Effort: shared.ReasoningEffortHigh, Summary: shared.ReasoningSummaryAuto}
+	}
 	cfg := llmcontracts.ReasoningConfigFromContext(ctx)
-	if cfg.Enabled && cfg.BudgetTokens > 0 {
-		effort = shared.ReasoningEffortMedium
-		if cfg.BudgetTokens >= 20000 {
-			effort = shared.ReasoningEffortHigh
-		}
+	if !cfg.Enabled || cfg.BudgetTokens <= 0 {
+		return shared.ReasoningParam{}
+	}
+	effort := shared.ReasoningEffortMedium
+	if cfg.BudgetTokens >= 20000 {
+		effort = shared.ReasoningEffortHigh
 	}
 	return shared.ReasoningParam{Effort: effort, Summary: shared.ReasoningSummaryAuto}
 }

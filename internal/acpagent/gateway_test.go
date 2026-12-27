@@ -31,6 +31,8 @@ type fakeGateway struct {
 	// noSession counts calls without X-Station-Session, which the fleet
 	// gateway needs (go-glm requires it).
 	noSession int
+	// bodies are the request bodies, by call.
+	bodies []map[string]any
 }
 
 func newFakeGateway(t *testing.T) *fakeGateway {
@@ -59,10 +61,13 @@ func sseEvent(w http.ResponseWriter, event, data string) {
 }
 
 func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Model string `json:"model"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	var raw map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&raw)
+	var body struct{ Model string }
+	body.Model, _ = raw["model"].(string)
+	g.mu.Lock()
+	g.bodies = append(g.bodies, raw)
+	g.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/api/llm-gateway")
 	g.mu.Lock()
 	g.calls = append(g.calls, gatewayCall{Path: path, Model: body.Model})
@@ -344,5 +349,57 @@ func TestGatewayHomeWithoutModelsLists(t *testing.T) {
 	m, current := option(t, sess.ConfigOptions, ConfigModel)
 	if got := values(m); current != "station-claude/anthropic-sonnet" || !slices.Equal(got, []string{"station-claude/anthropic-sonnet"}) {
 		t.Errorf("planted home offers %q (current %q)", got, current)
+	}
+}
+
+// reasoningFields are the request fields that carry an effort or thinking
+// setting on the three wires.
+var reasoningFields = []string{"reasoning", "reasoning_effort", "thinking", "output_config"}
+
+// Effort default sends no reasoning, effort or thinking setting on any wire,
+// in the recorded request, including after a chosen effort is cleared
+// (review 34173).
+func TestEffortDefaultSendsNoReasoning(t *testing.T) {
+	g := newFakeGateway(t)
+	h, _ := gatewayAgent(t, g)
+	a := New(h)
+	a.newID = counter()
+	conn, _, _ := recordedConn(t, a, &client{})
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := func() map[string]any {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.bodies[len(g.bodies)-1]
+	}
+	for _, model := range []string{"station-claude/anthropic-sonnet", "station-chat/go-glm", "station/go-gpt"} {
+		if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, model); err != nil {
+			t.Fatal(err)
+		}
+		say(t, conn, sess.SessionID, "hello")
+		for _, f := range reasoningFields {
+			if v, found := last()[f]; found {
+				t.Errorf("%s at effort default sends %s: %v", model, f, v)
+			}
+		}
+	}
+	// A chosen effort is sent, and clearing it sends none again.
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, "high"); err != nil {
+		t.Fatal(err)
+	}
+	say(t, conn, sess.SessionID, "think hard")
+	if r, _ := last()["reasoning"].(map[string]any); r["effort"] != "high" {
+		t.Errorf("effort high on Responses sends reasoning %v", last()["reasoning"])
+	}
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, "default"); err != nil {
+		t.Fatal(err)
+	}
+	say(t, conn, sess.SessionID, "and now")
+	for _, f := range reasoningFields {
+		if v, found := last()[f]; found {
+			t.Errorf("after clearing the effort, %s is sent: %v", f, v)
+		}
 	}
 }

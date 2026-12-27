@@ -474,3 +474,48 @@ func TestModeAndEffortPipelinedBothOrders(t *testing.T) {
 		})
 	}
 }
+
+// null or an empty string is -32602, changes nothing and sends no
+// config_option_update; it is not read as "clear" (review 34167).
+func TestConfigOptionNullOrEmptyRefused(t *testing.T) {
+	anthropicKey(t)
+	a, _ := steeringAgent(t, echoScript())
+	c := &client{}
+	conn, _, _ := recordedConn(t, a, c)
+	cwd := t.TempDir()
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, "anthropic/claude-opus-5-5"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, "high"); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.updates = nil
+	c.mu.Unlock()
+	for _, tc := range []struct {
+		id  string
+		raw string
+	}{{ConfigEffort, `null`}, {ConfigEffort, `""`}, {ConfigModel, `""`}, {ConfigModel, `null`}} {
+		var resp acp.SetConfigOptionResponse
+		err := conn.Conn().Call(t.Context(), acp.MethodSessionSetConfig, acp.SetConfigOptionRequest{SessionID: sess.SessionID, ConfigID: tc.id, Value: json.RawMessage(tc.raw)}, &resp)
+		if !isInvalidParams(err) {
+			t.Errorf("%s = %s: %v, want -32602", tc.id, tc.raw, err)
+		}
+	}
+	if ups := configUpdates(c); len(ups) != 0 {
+		t.Errorf("refused values sent config_option_update: %+v", ups)
+	}
+	loaded, err := conn.LoadSession(t.Context(), acp.LoadSessionRequest{SessionID: sess.SessionID, Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, model := option(t, loaded.ConfigOptions, ConfigModel)
+	_, effort := option(t, loaded.ConfigOptions, ConfigEffort)
+	if model != "anthropic/claude-opus-5-5" || effort != "high" {
+		t.Errorf("after refused values: model %q effort %q", model, effort)
+	}
+}

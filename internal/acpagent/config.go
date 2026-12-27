@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
 	"github.com/hollis-labs/nanite/chatrunner"
@@ -154,9 +155,12 @@ func (a *Agent) SetMode(ctx context.Context, as *acp.Session, modeID string) err
 // An unknown option or value is -32602 and changes nothing. The answer and a
 // config_option_update carry every option.
 func (a *Agent) SetConfigOption(ctx context.Context, as *acp.Session, req acp.SetConfigOptionRequest) (acp.SetConfigOptionResponse, error) {
+	// A value is one of the option's advertised values: a non-empty string.
+	// null and "" are refused rather than read as "clear" (the effort value
+	// default is how to clear it).
 	var value string
-	if err := json.Unmarshal(req.Value, &value); err != nil {
-		return acp.SetConfigOptionResponse{}, acp.ErrInvalidParams("config option " + req.ConfigID + " takes a string value")
+	if err := json.Unmarshal(req.Value, &value); err != nil || strings.TrimSpace(string(req.Value)) == "null" || value == "" {
+		return acp.SetConfigOptionResponse{}, acp.ErrInvalidParams("config option " + req.ConfigID + " takes one of its values, a non-empty string")
 	}
 	s, err := a.session(as.ID())
 	if err != nil {

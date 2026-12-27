@@ -43,6 +43,8 @@ import (
 )
 
 type execution struct {
+	// effortMode is the model's providers.yaml effort hint, if any.
+	effortMode string
 	// effort is the reasoning effort of the turn's model requests.
 	effort string
 	// modes is policy under the root conversation's current permission
@@ -481,7 +483,8 @@ func (e *Engine) turn(ctx context.Context, r *Run, info store.Conversation, inpu
 	if rootChosen.Effort != "" {
 		x.effort = rootChosen.Effort
 	}
-	if x.effort != "" && !slices.Contains(effortsFor(ModelChoice{Provider: sel.Provider, Model: sel.Model, Wire: e.wireOf(def, sel.Provider)}), x.effort) {
+	x.effortMode = e.effortHint(def, sel.Provider, sel.Model)
+	if x.effort != "" && !slices.Contains(effortsFor(ModelChoice{Provider: sel.Provider, Model: sel.Model, Wire: e.wireOf(def, sel.Provider), Effort: x.effortMode}), x.effort) {
 		x.effort = "" // this model takes no effort Nanite can send
 	}
 	tr.x = x
@@ -767,6 +770,9 @@ func (x *execution) generate(ctx context.Context) error {
 		x.recordRequest(ctx, "chat", req)
 		if x.effort != "" {
 			callCtx = sampling.WithEffort(callCtx, x.effort)
+			if x.effortMode != "" {
+				callCtx = sampling.WithEffortMode(callCtx, x.effortMode)
+			}
 			if cfg, ok := reasoning(x.effort, req.MaxTokens); ok {
 				callCtx = llmcontracts.WithReasoningConfig(callCtx, cfg)
 			}

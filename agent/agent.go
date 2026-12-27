@@ -359,6 +359,18 @@ type Gateway = provider.Gateway
 // and headers. Any OpenAI-compatible server uses the openai-chat wire.
 type ProviderSpec = provider.Spec
 
+// ModelEntry is one entry of a providers.yaml provider's models list: its
+// id and, optionally, its effort hint.
+type ModelEntry = provider.ModelEntry
+
+// Effort hints for a providers.yaml provider or models entry: how a model
+// whose name does not tell takes a reasoning effort.
+const (
+	EffortHintAdaptive = provider.EffortAdaptive
+	EffortHintBudget   = provider.EffortBudget
+	EffortHintNone     = provider.EffortNone
+)
+
 // Agent owns one authored agent directory and its mutable host contributions.
 type Agent struct {
 	tetherURN string

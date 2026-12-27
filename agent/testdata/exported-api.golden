@@ -166,6 +166,9 @@ type Dispatched = github.com/hollis-labs/nanite/internal/events.Dispatched struc
   field IsError bool
   field Err string
 const EffortHigh untyped string
+const EffortHintAdaptive untyped string
+const EffortHintBudget untyped string
+const EffortHintNone untyped string
 const EffortLow untyped string
 const EffortMedium untyped string
 var ErrAuthRequestGone error
@@ -305,6 +308,11 @@ type ModelChoice = github.com/hollis-labs/nanite/internal/engine.ModelChoice str
   field Provider string
   field Model string
   field Wire string
+  field Effort string
+type ModelEntry = github.com/hollis-labs/nanite/internal/provider.ModelEntry struct
+  field ID string
+  field Effort string
+  (*ModelEntry) UnmarshalYAML(node *gopkg.in/yaml.v3.Node) error
 func ModelID(provider string, model string) string
 type NoticePosted = github.com/hollis-labs/nanite/internal/events.NoticePosted struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta
@@ -439,7 +447,9 @@ type ProviderSpec = github.com/hollis-labs/nanite/internal/provider.Spec struct
   field Scopes []string
   field DisableAnthropicBeta bool
   field DisableCacheControl bool
-  field Models []string
+  field Models []github.com/hollis-labs/nanite/internal/provider.ModelEntry
+  field Effort string
+  (ProviderSpec) EffortFor(model string) string
   (ProviderSpec) Validate() error
 type Question = github.com/hollis-labs/nanite/internal/events.Question struct
   field EventMeta github.com/hollis-labs/nanite/internal/events.EventMeta

@@ -8,7 +8,9 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hollis-labs/libs/llm/core/llmcontracts"
@@ -85,9 +87,14 @@ type Spec struct {
 	// Models are the models this provider serves on its wire, offered as a
 	// conversation's model choice (an ACP session's model option) besides
 	// the ones the use section names. A gateway whose aliases each speak one
-	// wire is one provider per wire, each listing its aliases. An entry is a
-	// name, or {id, effort} to say how that model takes an effort.
-	Models []ModelEntry `yaml:"models,omitempty" json:"models,omitempty"`
+	// wire is one provider per wire, each listing its aliases. In
+	// providers.yaml an entry is a name, or {id, effort} (a ModelEntry) to
+	// say how that model takes an effort, which goes to ModelEfforts.
+	Models []string `yaml:"-" json:"models,omitempty"`
+	// ModelEfforts are effort hints for some of Models, by model:
+	// EffortAdaptive, EffortBudget or EffortNone. A model's hint comes before
+	// the provider's Effort.
+	ModelEfforts map[string]string `yaml:"-" json:"model_efforts,omitempty"`
 	// Effort says how this provider's models take a reasoning effort when
 	// the name does not tell: EffortAdaptive, EffortBudget or EffortNone. A
 	// model entry's own effort comes first. Empty: inferred from the model
@@ -115,15 +122,22 @@ type ModelEntry struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-// UnmarshalYAML reads a plain name or {id, effort}.
+// UnmarshalYAML reads a plain name or {id, effort}. An effort given but
+// empty or null is refused: leave it out to use the provider's.
 func (m *ModelEntry) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.ScalarNode {
 		return node.Decode(&m.ID)
 	}
 	if node.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(node.Content); i += 2 {
-			if k := node.Content[i].Value; k != "id" && k != "effort" {
+			k := node.Content[i].Value
+			if k != "id" && k != "effort" {
 				return fmt.Errorf("line %d: model entry field %q (want id and effort)", node.Content[i].Line, k)
+			}
+			if k == "effort" {
+				if err := explicitHint(node.Content[i+1]); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -138,6 +152,73 @@ func (m *ModelEntry) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
+// explicitHint refuses an effort key whose value is empty or null, which
+// would read as no hint: a typo or a template's empty value would then
+// silently inherit (review J3).
+func explicitHint(v *yaml.Node) error {
+	if v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "") {
+		return fmt.Errorf("line %d: effort is empty; give adaptive, budget or none, or leave the key out", v.Line)
+	}
+	return nil
+}
+
+// specFields is Spec without its UnmarshalYAML, to decode into.
+type specFields Spec
+
+// specYAML is Spec as providers.yaml writes it: models are ModelEntry.
+type specYAML struct {
+	specFields `yaml:",inline"`
+	Models     []ModelEntry `yaml:"models"`
+}
+
+// specKeys are the keys a provider takes in providers.yaml.
+var specKeys = func() map[string]bool {
+	keys := map[string]bool{"models": true}
+	t := reflect.TypeOf(Spec{})
+	for i := range t.NumField() {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("yaml"), ",")
+		if name != "" && name != "-" {
+			keys[name] = true
+		}
+	}
+	return keys
+}()
+
+// UnmarshalYAML reads a provider: models entries are names or {id, effort},
+// split into Models and ModelEfforts. Unknown keys are refused, as are an
+// empty or null effort.
+func (s *Spec) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			k := node.Content[i]
+			if !specKeys[k.Value] {
+				return fmt.Errorf("line %d: field %s not found in type provider.Spec", k.Line, k.Value)
+			}
+			if k.Value == "effort" {
+				if err := explicitHint(node.Content[i+1]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	var raw specYAML
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	*s = Spec(raw.specFields)
+	s.Models, s.ModelEfforts = nil, nil
+	for _, m := range raw.Models {
+		s.Models = append(s.Models, m.ID)
+		if m.Effort != "" {
+			if s.ModelEfforts == nil {
+				s.ModelEfforts = map[string]string{}
+			}
+			s.ModelEfforts[m.ID] = m.Effort
+		}
+	}
+	return nil
+}
+
 func validEffortHint(hint string) bool {
 	switch hint {
 	case "", EffortAdaptive, EffortBudget, EffortNone:
@@ -146,13 +227,23 @@ func validEffortHint(hint string) bool {
 	return false
 }
 
+// wireTakes reports an effort hint the provider's wire cannot send: adaptive
+// and budget are Anthropic thinking (output_config.effort, budget_tokens),
+// which only the anthropic wire carries. none applies to any wire. The
+// OpenAI reasoning wires take an effort without a hint; openai-chat sends
+// none.
+func (s Spec) wireTakes(hint string) error {
+	if (hint == EffortAdaptive || hint == EffortBudget) && s.Wire != WireAnthropic {
+		return fmt.Errorf("effort %q is Anthropic thinking and applies to the anthropic wire only, not %s (use none, or no hint)", hint, s.Wire)
+	}
+	return nil
+}
+
 // EffortFor is how the provider's model takes an effort: the model entry's
 // hint, else the provider's, else "" (inferred from the name).
 func (s Spec) EffortFor(model string) string {
-	for _, m := range s.Models {
-		if m.ID == model && m.Effort != "" {
-			return m.Effort
-		}
+	if h := s.ModelEfforts[model]; h != "" {
+		return h
 	}
 	return s.Effort
 }
@@ -197,18 +288,30 @@ func (s Spec) Validate() error {
 	if !validEffortHint(s.Effort) {
 		return fmt.Errorf("provider %s: effort %q must be adaptive, budget or none", s.Name, s.Effort)
 	}
+	if err := s.wireTakes(s.Effort); err != nil {
+		return fmt.Errorf("provider %s: %w", s.Name, err)
+	}
 	seen := map[string]bool{}
 	for _, m := range s.Models {
-		if strings.TrimSpace(m.ID) == "" || strings.TrimSpace(m.ID) != m.ID {
+		if strings.TrimSpace(m) == "" || strings.TrimSpace(m) != m {
 			return fmt.Errorf("provider %s: models must be non-empty names without surrounding spaces", s.Name)
 		}
-		if seen[m.ID] {
-			return fmt.Errorf("provider %s: model %q is listed twice", s.Name, m.ID)
+		if seen[m] {
+			return fmt.Errorf("provider %s: model %q is listed twice", s.Name, m)
 		}
-		if !validEffortHint(m.Effort) {
-			return fmt.Errorf("provider %s: model %s: effort %q must be adaptive, budget or none", s.Name, m.ID, m.Effort)
+		seen[m] = true
+	}
+	for _, m := range slices.Sorted(maps.Keys(s.ModelEfforts)) {
+		hint := s.ModelEfforts[m]
+		if !seen[m] {
+			return fmt.Errorf("provider %s: model_efforts names %s, which models does not list", s.Name, m)
 		}
-		seen[m.ID] = true
+		if hint == "" || !validEffortHint(hint) {
+			return fmt.Errorf("provider %s: model %s: effort %q must be adaptive, budget or none", s.Name, m, hint)
+		}
+		if err := s.wireTakes(hint); err != nil {
+			return fmt.Errorf("provider %s: model %s: %w", s.Name, m, err)
+		}
 	}
 	if u, err := url.Parse(s.BaseURL); err != nil || u.Host == "" {
 		return fmt.Errorf("provider %s: base_url must be an http(s) URL", s.Name)

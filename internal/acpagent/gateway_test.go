@@ -31,8 +31,10 @@ type fakeGateway struct {
 	// noSession counts calls without X-Station-Session, which the fleet
 	// gateway needs (go-glm requires it).
 	noSession int
-	// bodies are the request bodies, by call.
+	// bodies are the request bodies, by call, and betas their anthropic-beta
+	// headers ("" for none).
 	bodies []map[string]any
+	betas  []string
 }
 
 func newFakeGateway(t *testing.T) *fakeGateway {
@@ -67,6 +69,7 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	body.Model, _ = raw["model"].(string)
 	g.mu.Lock()
 	g.bodies = append(g.bodies, raw)
+	g.betas = append(g.betas, r.Header.Get("anthropic-beta"))
 	g.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/api/llm-gateway")
 	g.mu.Lock()
@@ -481,5 +484,91 @@ func TestGatewayEffortHints(t *testing.T) {
 	}
 	if _, found := body["output_config"]; found {
 		t.Errorf("budget hint sends output_config %v", body["output_config"])
+	}
+}
+
+// rewriteProviders replaces from with to in root's providers.yaml.
+func rewriteProviders(t *testing.T, root, from, to string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, "providers.yaml")) // #nosec G304 -- the test's temporary agent directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers := strings.Replace(string(raw), from, to, 1)
+	if providers == string(raw) {
+		t.Fatal("fixture shape changed")
+	}
+	if err := os.WriteFile(filepath.Join(root, "providers.yaml"), []byte(providers), 0o600); err != nil { // #nosec G703 -- the test's temporary agent directory.
+		t.Fatal(err)
+	}
+}
+
+// An adaptive or budget hint is Anthropic thinking: on another wire it
+// would offer efforts no request carries (review J1, 34269), so the agent
+// directory is refused, naming the wire.
+func TestGatewayEffortHintOffWire(t *testing.T) {
+	for _, hint := range []string{"adaptive", "budget"} {
+		t.Run(hint, func(t *testing.T) {
+			g := newFakeGateway(t)
+			h, root := gatewayAgent(t, g)
+			rewriteProviders(t, root, "    models: [go-glm, go-deepseek,", "    models: [{id: go-glm, effort: "+hint+"}, go-deepseek,")
+			a := New(h)
+			a.newID = counter()
+			conn, _, _ := recordedConn(t, a, &client{})
+			_, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: t.TempDir()})
+			if err == nil || !strings.Contains(err.Error(), "anthropic wire only, not openai-chat") {
+				t.Fatalf("session/new with %s on openai-chat: %v", hint, err)
+			}
+		})
+	}
+}
+
+// A gateway that takes no anthropic-beta header still gets a thinking
+// budget (review J2, 34270): the budget is the Messages API's own parameter;
+// only interleaving needs the beta. Every offered effort above default
+// changes the recorded request, for a budget hint and for an older Claude
+// model alike, and no request carries the beta header.
+func TestGatewayBudgetWithoutBeta(t *testing.T) {
+	g := newFakeGateway(t)
+	h, root := gatewayAgent(t, g)
+	rewriteProviders(t, root, "    models: [anthropic-sonnet, anthropic-opus, go-haiku]",
+		"    disable_anthropic_beta: true\n    models: [anthropic-sonnet, {id: go-haiku, effort: budget}, claude-sonnet-4-5]")
+	a := New(h)
+	a.newID = counter()
+	conn, _, _ := recordedConn(t, a, &client{})
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"station-claude/go-haiku", "station-claude/claude-sonnet-4-5"} {
+		resp, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigModel, model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, _ := option(t, resp.ConfigOptions, ConfigEffort)
+		if got := values(o); !slices.Equal(got, []string{"default", "low", "medium", "high"}) {
+			t.Fatalf("%s efforts %q", model, got)
+		}
+		budgets := map[string]any{}
+		for _, effort := range []string{"medium", "high"} {
+			if _, err := conn.SetConfigOption(t.Context(), sess.SessionID, ConfigEffort, effort); err != nil {
+				t.Fatal(err)
+			}
+			say(t, conn, sess.SessionID, "think")
+			g.mu.Lock()
+			body, beta := g.bodies[len(g.bodies)-1], g.betas[len(g.betas)-1]
+			g.mu.Unlock()
+			th, _ := body["thinking"].(map[string]any)
+			if th["type"] != "enabled" || th["budget_tokens"] == nil {
+				t.Errorf("%s at %s sends thinking %v", model, effort, body["thinking"])
+			}
+			budgets[effort] = th["budget_tokens"]
+			if beta != "" {
+				t.Errorf("%s at %s sent anthropic-beta %q to a gateway that disables it", model, effort, beta)
+			}
+		}
+		if budgets["medium"] == budgets["high"] {
+			t.Errorf("%s: medium and high send the same budget %v", model, budgets["medium"])
+		}
 	}
 }

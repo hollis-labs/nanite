@@ -28,26 +28,18 @@ func (c *Client) SetGateway(g station.Settings) {
 	c.rebuildSDK()
 }
 
-// interleavedThinking gates the interleaved-thinking beta and its request
-// parameter as a pair; both are off when the gateway takes no beta header.
-func (c *Client) interleavedThinking(cfg llmcontracts.ReasoningConfig, model string) bool {
-	if c.gw != nil && c.gw.DisableAnthropicBeta {
-		return false
-	}
-	return shouldEnableInterleavedThinking(cfg, model)
-}
-
-// thinkingBudget is interleavedThinking for a request: also on for a model
-// whose name is not a Claude model id when its providers.yaml effort hint
-// says it takes a thinking budget (a gateway alias).
+// thinkingBudget reports whether a request sends a thinking budget
+// (thinking {type: enabled, budget_tokens}) and keeps the thinking blocks:
+// for a model that takes one, or whose providers.yaml effort hint says it
+// does (a gateway alias). The budget is the Messages API's own parameter
+// and needs no beta header; only interleaving thinking between tool calls
+// does (requestOptions), so a gateway that takes no beta header still gets
+// the budget, without interleaving.
 func (c *Client) thinkingBudget(ctx context.Context, cfg llmcontracts.ReasoningConfig, model string) bool {
 	if sampling.EffortModeFrom(ctx) == "budget" {
-		if c.gw != nil && c.gw.DisableAnthropicBeta {
-			return false
-		}
 		return cfg.Enabled && cfg.BudgetTokens > 0 && cfg.BetasHeader == InterleavedThinkingBetaHeader
 	}
-	return c.interleavedThinking(cfg, model)
+	return shouldEnableInterleavedThinking(cfg, model)
 }
 
 // requestOptions are the per-call options: the anthropic-beta header (unless

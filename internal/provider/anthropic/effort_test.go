@@ -50,7 +50,7 @@ func TestEffortRequestShape(t *testing.T) {
 				ctx = sampling.WithEffort(ctx, tc.effort)
 			}
 			effort := adaptiveEffort(ctx, tc.model)
-			interleaved := effort == "" && c.interleavedThinking(tc.reasoning, tc.model)
+			interleaved := effort == "" && c.thinkingBudget(ctx, tc.reasoning, tc.model)
 			raw, err := json.Marshal(c.buildRequestParams(ctx, llmtypes.ChatRequest{Model: tc.model}, tc.model, interleaved, tc.reasoning))
 			if err != nil {
 				t.Fatal(err)

@@ -334,7 +334,10 @@ Each provider entry has:
   a credential (containing `key`, `token`, `secret`, `auth`, `password` or
   `credential`) is refused; put the credential behind `key_ref`.
 - Optional `disable_anthropic_beta` and `disable_cache_control`: for an
-  Anthropic-compatible endpoint that rejects them.
+  Anthropic-compatible endpoint that rejects them. Without the beta header a
+  model still gets its thinking budget (`budget_tokens` is the Messages API's
+  own parameter); it only does not think between tool calls (interleaved
+  thinking is the beta).
 - Optional `models`: the models the provider serves on its wire, offered as a
   conversation's model choice (an ACP session's `model` option, as
   `<provider>/<model>`) besides the ones `use` names. A gateway whose aliases
@@ -346,8 +349,13 @@ Each provider entry has:
   alias): `adaptive` (adaptive thinking with an effort level, Claude 4.6 and
   later), `budget` (a thinking budget, older Claude models) or `none` (no
   effort; only `default` is offered). Without a hint the name decides (Claude
-  model ids on the anthropic wire; the OpenAI reasoning wires). `nanite
-  validate` refuses any other value.
+  model ids on the anthropic wire; the OpenAI reasoning wires). `adaptive` and
+  `budget` are Anthropic thinking, so they apply to the `anthropic` wire only;
+  `none` applies to any wire. `nanite validate` (and loading the directory)
+  refuses any other value, `adaptive` or `budget` on another wire, and an
+  `effort` key given empty or null (leave it out to inherit). In Go,
+  `ProviderSpec.Models` is the model names and `ProviderSpec.ModelEfforts` the
+  per-model hints.
 - `NANITE_PROVIDER_KEY_REF_<NAME>` in the environment (the name in upper
   case, other characters than letters and digits made `_`) is tried before
   `key_ref`.

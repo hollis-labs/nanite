@@ -1,6 +1,7 @@
 package acpagent
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	acp "github.com/hollis-labs/libs/agent/acp"
+	chat "github.com/hollis-labs/libs/agent/chat"
 	"github.com/hollis-labs/libs/llm/core/llmtypes"
 	"github.com/hollis-labs/nanite/internal/provider/fake"
 )
@@ -400,5 +402,59 @@ func TestSteeringForTurnBeforeResumeReachesNoLaterTurn(t *testing.T) {
 				t.Errorf("the model saw A's steer: %q", seen)
 			}
 		})
+	}
+}
+
+// A steer that arrives while its turn is still being admitted (before the
+// turn's run exists) answers promptRequired, never injected: when the
+// admission then fails, nothing acknowledged is lost, and the client sends
+// it as a prompt instead (review 34175).
+func TestSteeringDuringAdmissionIsPromptRequired(t *testing.T) {
+	admitting, refuse := make(chan struct{}), make(chan struct{})
+	a, root := steeringAgent(t, echoScript())
+	_ = root
+	h := a.host.(*testHost)
+	var once sync.Once
+	h.turnProfile = func(context.Context, chat.Turn) (string, map[string]string, error) {
+		first := false
+		once.Do(func() { first = true })
+		if !first {
+			return "", nil, nil
+		}
+		close(admitting)
+		<-refuse
+		return "", nil, errors.New("admission refused for the test")
+	}
+	c := &client{}
+	conn, _, _ := recordedConn(t, a, c)
+	cwd := t.TempDir()
+	sess, err := conn.NewSession(t.Context(), acp.NewSessionRequest{Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := conn.Prompt(t.Context(), acp.PromptRequest{SessionID: sess.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock("turn A")}})
+		done <- err
+	}()
+	<-admitting
+	steer, err := conn.Steer(t.Context(), sess.SessionID, []acp.ContentBlock{acp.TextBlock("during admission")})
+	if err != nil || steer.Outcome != acp.SteeringPromptRequired {
+		t.Fatalf("steer during admission = %+v, %v; want promptRequired", steer, err)
+	}
+	close(refuse)
+	if err := <-done; err == nil {
+		t.Fatal("the refused turn answered")
+	}
+	// The client resends it as a prompt, which runs.
+	say(t, conn, sess.SessionID, "during admission")
+	c.mu.Lock()
+	c.updates = nil
+	c.mu.Unlock()
+	if _, err := conn.LoadSession(t.Context(), acp.LoadSessionRequest{SessionID: sess.SessionID, Cwd: cwd}); err != nil {
+		t.Fatal(err)
+	}
+	if got := userChunks(c); !slices.Equal(got, []string{"during admission"}) {
+		t.Errorf("replayed user messages %q, want the resent prompt once", got)
 	}
 }

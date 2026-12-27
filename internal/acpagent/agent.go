@@ -19,7 +19,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -69,42 +68,32 @@ type session struct {
 	turn         *turn              // the running turn, nil between turns
 }
 
-// turn is a running prompt, for steering: input that arrives before its run
-// has started is held and given to the run when it starts.
+// turn is a running prompt, for steering. A steer is taken only once the
+// turn's run exists and accepts it: before that (the turn is still being
+// admitted, and admission can fail) the answer is promptRequired, so an
+// acknowledged steer is never one a failed admission drops.
 type turn struct {
 	id   acp.Turn // the ACP turn this prompt is
 	mu   sync.Mutex
 	run  chatrunner.Injector
-	held []string
 	done bool
 }
 
-// inject gives text to the turn and reports whether it took it.
+// inject gives text to the turn's run and reports whether the run took it.
 func (t *turn) inject(text string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	switch {
-	case t.done:
+	if t.done || t.run == nil {
 		return false
-	case t.run == nil:
-		t.held = append(t.held, text)
-		return true
 	}
 	return t.run.Inject(text) == nil
 }
 
-// start gives the turn its run and the run what was held. The run has not
-// asked the model anything yet, so it takes all of it.
-func (t *turn) start(run chatrunner.Injector) error {
+// start gives the turn its run, from when steers can join it.
+func (t *turn) start(run chatrunner.Injector) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.run = run
-	var errs []error
-	for _, text := range t.held {
-		errs = append(errs, run.Inject(text))
-	}
-	t.held = nil
-	return errors.Join(errs...)
 }
 
 func (t *turn) end() {
@@ -373,10 +362,7 @@ func (a *Agent) Prompt(ctx context.Context, as *acp.Session, req acp.PromptReque
 		return acp.PromptResponse{}, err
 	}
 	if in, ok := run.(chatrunner.Injector); ok {
-		if err := t.start(in); err != nil {
-			// The run ended before it could take what was held.
-			slog.Warn("acpagent: steering input held for the turn was not taken", "session", s.id, "error", err.Error())
-		}
+		t.start(in)
 	} else {
 		t.end()
 	}

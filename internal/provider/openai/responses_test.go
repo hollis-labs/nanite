@@ -32,6 +32,8 @@ func TestResponsesRoutingAndEffort(t *testing.T) {
 		{"gpt-6-astra", 8000, true, "medium"},
 		{"gpt-6-astra", 20000, true, "high"},
 		{"gpt-5.6", 0, false, "none"},
+		{"gpt-5.5", 0, false, "none"}, // defaults to medium: tools need the explicit none
+		{"gpt-5.1", 0, false, ""},     // defaults to none: nothing is sent
 		{"gpt-5.6", 8000, true, "medium"},
 		{"gpt-5.6-luna", 20000, true, "high"},
 		{"gpt-5", 0, true, ""},

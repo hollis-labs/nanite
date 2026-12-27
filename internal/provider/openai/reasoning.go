@@ -28,6 +28,19 @@ func modelSupportsReasoning(model string) bool {
 	return isAstra(model)
 }
 
+// modelDefaultsToReasoningNone reports whether a model already defaults to
+// no reasoning (GPT-5.1 to GPT-5.4), so a tool turn needs no explicit
+// reasoning_effort: none. GPT-5.5 and later default to medium, which Chat
+// Completions refuses with tools, so they get the explicit none.
+func modelDefaultsToReasoningNone(model string) bool {
+	for _, family := range []string{"gpt-5.1", "gpt-5.2", "gpt-5.3", "gpt-5.4"} {
+		if model == family || strings.HasPrefix(model, family+"-") {
+			return true
+		}
+	}
+	return false
+}
+
 func modelSupportsReasoningNone(model string) bool {
 	if !modelSupportsReasoning(model) {
 		return false

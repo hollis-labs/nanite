@@ -9,7 +9,7 @@ import (
 	"github.com/hollis-labs/nanite/internal/provider/station"
 )
 
-// SetGateway points the client at a Station gateway: its base URL (the gateway
+// SetGateway points the client at an LLM gateway: its base URL (the gateway
 // root, without /v1) and static headers apply to every request, each request
 // carries the session id from its context as X-Station-Session, and the
 // settings' flags turn off the anthropic-beta header and cache_control markers.
@@ -43,7 +43,7 @@ func (c *Client) thinkingBudget(ctx context.Context, cfg llmcontracts.ReasoningC
 }
 
 // requestOptions are the per-call options: the anthropic-beta header (unless
-// the gateway provider disables it) and the Station session id.
+// the gateway provider disables it) and the gateway session id.
 func (c *Client) requestOptions(ctx context.Context, interleavedThinking bool) []option.RequestOption {
 	c.keyMu.Lock()
 	gw := c.gw

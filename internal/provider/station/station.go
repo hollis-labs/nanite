@@ -1,5 +1,5 @@
 // Package station holds what the native API adapters need to talk to the
-// Station LLM gateway: its provider settings (base URL, extra headers,
+// LLM gateway: its provider settings (base URL, extra headers,
 // per-provider flags), the per-request X-Station-Session id, and the gateway's
 // typed error codes.
 //
@@ -37,7 +37,7 @@ const (
 	AuthBearer  = "bearer" // Authorization: Bearer <key>
 )
 
-// Settings configures the Station gateway transport.
+// Settings configures the LLM gateway transport.
 type Settings struct {
 	// BaseURL is the gateway root. The Anthropic wire takes it without /v1
 	// (https://host/api/llm-gateway); the OpenAI wire takes it with /v1.

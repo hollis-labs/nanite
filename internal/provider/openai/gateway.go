@@ -10,7 +10,7 @@ import (
 	"github.com/openai/openai-go/v3/option"
 )
 
-// SetGateway points the client at a Station gateway: its base URL and static
+// SetGateway points the client at an LLM gateway: its base URL and static
 // headers apply to every request, and each request carries the session id from
 // its context as X-Station-Session. The settings survive SetAPIKey and
 // SetKeyFunc, which rebuild the SDK client.
@@ -41,7 +41,7 @@ func (c *Client) newSDK(key string) sdk.Client {
 	return sdk.NewClient(opts...)
 }
 
-// requestOptions are the per-request options: the Station session id. One SDK
+// requestOptions are the per-request options: the gateway session id. One SDK
 // client serves every session, so the header cannot be a client option. The
 // same id is sent on every turn and retry of a session because it comes from
 // the context, not from a counter.

@@ -78,7 +78,7 @@ type Client struct {
 	// to honor the RateLimited contract: return 0 when the limit is unknown
 	// (i.e. before the first calibrated response), not the seeded default.
 	calibrated atomic.Bool
-	// gw is set for a Station gateway provider (SetGateway); rebuildSDK
+	// gw is set for an LLM gateway provider (SetGateway); rebuildSDK
 	// applies it so a key set never drops the base URL or headers.
 	gw *station.Settings
 	// maxTokensFallback replaces DefaultMaxTokens when positive.

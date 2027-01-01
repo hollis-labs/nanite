@@ -107,6 +107,8 @@ use:
   chat: {provider: station-claude, model: anthropic-sonnet}   # the fleet default
 ```
 
+The provider names `station`, `station-chat` and `station-claude` (and the `X-Station-Session` header below) are the live keys the fleet plants for the LLM gateway; they are legacy names, and the rename is tracked in CW-20261231-0002 Part B.
+
 | Wire | `base_url` | Requests go to |
 | --- | --- | --- |
 | `anthropic` | `…/api/llm-gateway` (no `/v1`) | `…/api/llm-gateway/v1/messages` |
